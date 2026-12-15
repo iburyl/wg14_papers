@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Document | Working draft; WG14 document number not assigned |
-| Date | 2026-10-15 |
+| Date | 2026-12-15 |
 | Authors | Nikita Astafev — NVIDIA |
 | | Ilya Burylov — NVIDIA — [burylov@gmail.com](mailto:burylov@gmail.com) |
 | | Andrey Kolesov — NVIDIA |
@@ -92,11 +92,15 @@ every downstream program.
 | PowerPC IBM extended double | Published ABI representation and compiler support through `__ibm128`; LLVM distinguishes `ppc_fp128` from IEEE `fp128`. | A compiler-supported two-double format already exists, with documented semantic qualifications. [R2] |
 | QD | Explicit `dd_real` library arithmetic, with C and Fortran interfaces as well as C++ support; Berkeley Lab provenance. | Demonstrates a software implementation and demand for access across language boundaries. [R3] |
 | XBLAS | Its extra internal precision is implemented using double-double, while inputs and outputs retain the BLAS interface formats. | Direct precedent for DD inside a C numerical-library interface. [R4] |
+| LLVM `llvm-libc` | Internal `FloatFloat` and `DoubleDouble` helpers used by C `<math.h>` implementations and freestanding `libc/shared` components. | Direct use of FF and DD inside a C standard library implementation to build portable mathematical functions without relying on `long double`. [R25] |
 | NVIDIA CCCL / libcu++ | `<cuda/fpmp>` provides production FF/DD types and arithmetic in the current main branch. | A C++ library implementation for host and device code whose experience can inform a C facility. [R9] |
 | GEOS / JTS | Explicit DD arithmetic used by geometry algorithms, including robust orientation and intersection calculations. | A concrete application requiring more reliable intermediate arithmetic. These libraries are C++ and Java; they provide requirements evidence rather than a standard C API. [R5] |
+| GoogleSQL | Public `DoubleDouble` helper used by `RoundDecimal` for exact decimal rounding of binary64 values, with documented overflow and API limitations. | Shows non-scientific demand for cross-architecture binary64 rounding, and illustrates local maintenance gaps in ad hoc implementations. [R26] |
 | Epic Unreal Engine | Documented High/Low binary32 components in the DoubleFloat rendering library, with references to double-word arithmetic literature. | Establishes a separate need for float-float on graphics-oriented targets. The interface itself is C++/HLSL. [R6] |
 | Google Highway | Float32/float64 high-low SIMD helpers with addition, multiplication, division, and mathematical-function callers. | Shows both component precisions in a portable SIMD library; the API is C++. [R7] |
+| JAX | `float-float` and `double-double` kernels across CPU SIMD, GPU, and TPU backends, explicitly designed for non-FMA and flush-to-zero execution modes. | Demonstrates shared FF/DD algorithms across heterogeneous accelerators and highlights subnormal and FMA execution prerequisites. [R27] |
 | AMD ROCm OCML | `float2`/`double2` high-low arithmetic and power-function callers. | An additional independent implementation example. [R8] |
+| LLVM NumericalSanitizer | Compiler instrumentation pass and runtime shadowing floating-point operations in higher precision (`double` for `float`, `__float128` for `double`). | Establishes a C/C++ toolchain consumer where two-component shadow types offer a vectorizable alternative to software `binary128`. [R28] |
 | QUDA | DD arithmetic and documented DD reductions for lattice QCD. | A scientific use case beyond ordinary mixed-precision solver updates. [R19] |
 | NVIDIA cuEST | Documented float-float scalar kernels for quantum chemistry. | Application use exposed through a library with a C API; distinct from its GEMM emulation. [R20] |
 | Scientific applications | Reports of DD tallies in a Los Alamos MCNP alpha solver, DD intermediates in QR research, and a custom pySecDec amplitude calculation presented by a CERN researcher. | Application evidence extending beyond library construction; public-release coverage is not established by these reports. [R10–R12] |
@@ -117,6 +121,12 @@ comparisons, mathematical functions, and numeric limits, with selectable
 arithmetic methods. This production C++ implementation illustrates the scope of
 a reusable FF/DD facility without prescribing the names or design of a C
 interface. [R9]
+
+LLVM's `llvm-libc` uses internal `FloatFloat` and `DoubleDouble` (`NumberPair`)
+types as fast-path building blocks in its correctly rounded C `<math.h>`
+functions, exposed internally and through freestanding shared headers. This
+illustrates FF/DD inside a C library implementation itself, distinct from a
+user-facing C type. [R25]
 
 Sandia-origin Trilinos documents configurable integration of QD's `dd_real`,
 including an Ifpack2 solver option and serialization support. In contrast,
@@ -142,15 +152,29 @@ values, separately from its Ozaki-based GEMM emulation. Their documented
 precision and range limits, and per-function controls, illustrate the need for
 an explicit arithmetic contract. [R20]
 
+GoogleSQL uses double-double in `RoundDecimal` for exact decimal rounding of
+binary64 values, avoiding platform-dependent `long double` results and
+documenting overflow and API limitations in its local helper. JAX implements
+both float-float and double-double elementary kernels across CPU, GPU, and TPU
+backends under explicit flush-to-zero and non-FMA constraints. Waymo also
+reports a production mixed-precision use case sensitive to both performance and
+cross-platform result consistency. [R26, R27]
+
 ### 3.3 Why float-float belongs in the same work
 
 Float-float serves targets where binary32 arithmetic is the practical execution
-format. Double-double serves computations seeking more precision than binary64.
-Their basic representation and many algorithms are shared, but neither the
-precision nor the available hardware operations are interchangeable. Rendering
-and quantum-chemistry kernels motivate float-float; lattice QCD reductions
-motivate double-double. Libraries supporting both demonstrate the opportunity
-for a common design. [R6, R7, R9, R19, R20]
+format. These include 32-bit embedded C targets configured with single-precision
+hardware FPUs and `fmaf` but without hardware binary64 (such as ARM Cortex-M4F,
+Cortex-M33, and RISC-V `RV32IMF`), FPGA high-level synthesis pipelines targeting
+hardened binary32 DSP blocks, graphics GPUs, and ML accelerators executing
+binary32 vector kernels. Double-double serves computations seeking more
+precision than binary64 without the cost of software binary128. Their basic
+representation and many algorithms are shared, but neither the precision nor the
+available hardware operations are interchangeable. Embedded control/DSP,
+accelerator kernels, rendering, and quantum-chemistry kernels motivate
+float-float; database rounding, geometry, and lattice QCD reductions motivate
+double-double. Libraries supporting both demonstrate the opportunity for a
+common design. [R5–R7, R9, R19, R20, R25–R27]
 
 A C specification would not, by itself, govern shader-language evaluation.
 Graphics examples motivate the numerical facility and possible interoperability;
@@ -235,8 +259,10 @@ preserve its contract.
 There is practical evidence for this concern. The Los Alamos report describes
 compiler sensitivity in its DD implementation. Epic's UE-231741 identifies
 reassociation as the apparent cause of a DoubleFloat rendering defect, with a
-target fix in UE 5.6. These are specific reports, not blanket findings about
-current C compilers. [R10, R18]
+target fix in UE 5.6. Target execution modes also affect error-free
+transformations when subnormals are flushed to zero, as documented in
+accelerator-targeted FF/DD kernels. These are specific reports, not blanket
+findings about current C compilers. [R10, R18, R27]
 
 ### 5.3 Rounding mode and compatibility with ordinary arithmetic
 
@@ -279,7 +305,19 @@ Treating a pair as an ordinary format with exactly twice the component's
 significand width can give misleading limits and spacing assumptions. A design
 must distinguish the representable value set from the accuracy guaranteed by
 its operations. The PowerPC ABI documents variable effective precision and
-limitations near underflow. [R2]
+limitations near underflow, and WG14 DR 467 reflects the same distinction in
+C's maximum-value and epsilon descriptions. [R2, R22–R24]
+
+Intermediate overflow near range boundaries also depends on the chosen
+algorithm: unscaled Veltkamp splitting overflows on finite inputs above
+`DBL_MAX / (2^27 + 1)` (or `FLT_MAX / (2^12 + 1)` for binary32) when FMA is
+unavailable, a known hazard documented in local implementations, whereas FMA,
+pre-scaled, or bitwise splitting avoids premature overflow. Existing libraries
+also offer multiple accuracy-cost tiers—such as omitting low-order cross-terms
+in multiplication, omitting low-component error-free addition, or deferring
+renormalization inside reduction loops—so a specification must be explicit
+about whether it defines a single accuracy contract or tiered operations.
+[R1, R3, R9, R26]
 
 NaNs, infinities, and signed zeros also need a composite interpretation. It is
 insufficient to specify only how finite normalized operands are processed and
@@ -319,6 +357,15 @@ Three forms merit consideration; combinations are possible.
 A productive first step would be a library-shaped semantic design, assessed
 alongside implementer feedback on optional language types. This is a proposed
 development strategy, not a conclusion that the library form is sufficient.
+
+To inform that comparison with concrete implementation experience, contributors
+working on `llvm-libc` and Clang plan to prototype portable C library routines
+and elementary functions (sharing freestanding infrastructure with PowerPC
+`ppc_fp128` support), optimizer-safe error-free transformation builtins,
+flag-gated optional arithmetic types (analogous to Clang's `-ffixed-point`
+extension) with `APFloat` constant evaluation and SIMD vectorization, and
+`double-double` / `float-float` shadow modes in LLVM's NumericalSanitizer.
+[R2, R25, R28]
 
 Existing IBM double-double should be studied as compatibility evidence rather
 than assumed to define the portable facility. Any differences in values,
@@ -363,10 +410,16 @@ correctly rounded, provided its stated accuracy contract is useful and precise.
 
 ## 8. Alternatives and limits of the proposal
 
-**Use a wider scalar type.** `long double` or an IEC 60559 extended type may be
-the best choice on a given implementation. Their precision, availability, and
-cost do not universally match the two-component use cases. Supporting FF/DD
-would add a choice rather than replace those types.
+**Use a wider scalar type.** `long double` or an IEC 60559 extended type
+(`_Float64x`, `_Float128`) may be the best choice when a wider exponent range or
+uniform single-significand rounding is required. However, `long double` maps to
+different formats across mainstream C ABIs (binary64 on Windows, 80-bit extended
+on x86-64 SysV, software binary128 on AArch64 and RISC-V, and double-double on
+PowerPC), forcing portable libraries that use `long double` as an intermediate
+tier to carry platform-specific guards and workarounds, while `_Float128` is
+often software-emulated and binary64 itself is software-emulated on
+single-precision embedded cores. Supporting FF/DD would add a portable
+intermediate choice rather than replace those types. [R2, R29]
 
 **Use a third-party library.** This is already viable and is the basis for much
 of the evidence. Standardization could supply a common contract and interface;
@@ -409,7 +462,7 @@ claims of universal deployment are unnecessary to that case.
 The references below are primary specifications, project documentation/source,
 or reports by the relevant authors. Development-branch links establish inspected
 source, not inclusion in a particular released binary. Evidence was assembled
-on 2026-10-13–15; status qualifications are intentional.
+in October–December 2026; status qualifications are intentional.
 
 - **R1. Numerical foundations.** Joldes, Muller and Popescu, *Tight and rigorous
   error bounds for basic building blocks of double-word arithmetic*, ACM TOMS
@@ -484,3 +537,22 @@ on 2026-10-13–15; status qualifications are intentional.
   [*Epsilon numbers*, 26 September 2014](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1871.htm).
 - **R24. WG14 DR 467.**
   [*Maximum representable finite description vs math*, including the proposed technical corrigendum](https://www.open-std.org/jtc1/sc22/wg14/www/docs/summary.htm#dr_467).
+- **R25. LLVM `llvm-libc`.** [Internal `FloatFloat`/`DoubleDouble` (`double_double.h`)](https://github.com/llvm/llvm-project/blob/main/libc/src/__support/FPUtil/double_double.h);
+  `FloatFloat` callers ([`expf_float_eval.h`](https://github.com/llvm/llvm-project/blob/main/libc/src/__support/math/expf_float_eval.h),
+  [`powf_float_eval.h`](https://github.com/llvm/llvm-project/blob/main/libc/src/__support/math/powf_float_eval.h))
+  and `DoubleDouble` callers ([`exp_double_eval.h`](https://github.com/llvm/llvm-project/blob/main/libc/src/__support/math/exp_double_eval.h),
+  [`sin.h`](https://github.com/llvm/llvm-project/blob/main/libc/src/__support/math/sin.h),
+  [`cbrt.h`](https://github.com/llvm/llvm-project/blob/main/libc/src/__support/math/cbrt.h));
+  [freestanding shared math interface (`libc/shared`)](https://github.com/llvm/llvm-project/tree/main/libc/shared).
+- **R26. GoogleSQL.** [`double_double.h` (including overflow and API completeness notes)](https://github.com/google/googlesql/blob/master/googlesql/common/double_double.h);
+  [`round_decimal.cc`](https://github.com/google/googlesql/blob/master/googlesql/common/round_decimal.cc).
+- **R27. JAX double-word arithmetic.** [Accelerator/TPU/GPU `double_word.py`](https://github.com/jax-ml/jax/blob/main/jax/_src/lax/double_word.py);
+  [CPU Highway `double_word.h`](https://github.com/jax-ml/jax/blob/main/jaxlib/cpu/double_word.h);
+  [CUDA `double_word.cu.h`](https://github.com/jax-ml/jax/blob/main/jaxlib/gpu/double_word.cu.h).
+- **R28. LLVM NumericalSanitizer.** [Instrumentation pass (`NumericalStabilitySanitizer.cpp`)](https://github.com/llvm/llvm-project/blob/main/llvm/lib/Transforms/Instrumentation/NumericalStabilitySanitizer.cpp);
+  [runtime shadow-type definitions (`nsan.h`)](https://github.com/llvm/llvm-project/blob/main/compiler-rt/lib/nsan/nsan.h).
+- **R29. Portable `long double` workarounds in S2 Geometry.** Intermediate
+  `long double` tier, `kHasLongDouble` guard, and PowerPC `double-double`
+  workarounds ([`s2predicates_internal.h`](https://github.com/google/s2geometry/blob/master/src/s2/s2predicates_internal.h),
+  [`s2edge_crossings.cc`](https://github.com/google/s2geometry/blob/master/src/s2/s2edge_crossings.cc),
+  [issue #279](https://github.com/google/s2geometry/issues/279)).
