@@ -158,6 +158,23 @@ they do not imply that WG14 can fix non-C compiler semantics.
 
 ## 4. Relation to existing standards work
 
+WG14 has previously addressed double-double `long double` in the floating-point
+model. Fred J. Tydeman's 2014 papers N1870, *Maximum (normalized) numbers*, and
+N1871, *Epsilon numbers*, identified mismatches between the model formulas and
+their descriptions when `long double` is represented as a pair of doubles.
+N1870 addressed finite values beyond the maximum normalized model value. N1871
+observed that a pair can represent the exact sum of 1 and `DBL_TRUE_MIN`, making
+the literal distance to the closest representable value above 1 much smaller
+than the nominal epsilon formula, b^(1-p). [R22, R23]
+
+These papers were considered together in DR 467. Its proposed technical
+corrigendum qualifies the maximum-value formula to apply when the maximum is
+normalized, and adds "normalized" to the epsilon description. The latter wording,
+retained in C23, makes epsilon refer to the normalized model rather than to every
+additional value a double-double representation can encode. This is precedent
+for accommodating double-double within C's floating-point specifications; it
+does not define a general two-component arithmetic facility. [R24]
+
 IEEE 754-2019 includes recommended augmented arithmetic operations. Their results
 provide building blocks for higher precision and reproducible computation, as
 described in the revision background. A primitive producing a head and tail is
@@ -461,3 +478,9 @@ on 2026-10-13–15; status qualifications are intentional.
   Computers 70(7):1046–1058, 2021,
   [DOI 10.1109/TC.2020.3002702](https://doi.org/10.1109/TC.2020.3002702).
   Also cited in N3180, reference [16].
+- **R22. WG14 N1870.** Fred J. Tydeman,
+  [*Maximum (normalized) numbers*, 26 September 2014](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1870.htm).
+- **R23. WG14 N1871.** Fred J. Tydeman,
+  [*Epsilon numbers*, 26 September 2014](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1871.htm).
+- **R24. WG14 DR 467.**
+  [*Maximum representable finite description vs math*, including the proposed technical corrigendum](https://www.open-std.org/jtc1/sc22/wg14/www/docs/summary.htm#dr_467).
