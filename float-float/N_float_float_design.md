@@ -9,7 +9,7 @@
 | | Andrey Kolesov — NVIDIA |
 | | Tue Ly — Google — [lntue@google.com](mailto:lntue@google.com) |
 | Audience | ISO/IEC JTC 1/SC 22/WG 14 |
-| Status | Preferred design for discussion; not adoption-ready wording |
+| Status | Detailed proposed wording for discussion; numerical validation pending |
 
 ## Abstract
 
@@ -27,9 +27,22 @@ The numerical contract is specified here independently. A two-component type
 does not become an IEC 60559 extended format merely by being a real floating
 type in C.
 
-Section 5 records design decision open to discussion with the
-preferred choice, alternatives.
-Section 3 gives candidate normative wording for that choice.
+Section 3 specifies a concrete candidate contract, including library synopses,
+boundary cases, and implementation documentation requirements. Section 5 records
+the decisions and alternatives that remain open to discussion. Requirements in
+the candidate wording apply to the proposed design; they do not assert that its
+numerical bounds have already been proved for an implementation.
+
+The primary purpose of these types is to provide additional accuracy while
+retaining high performance. When performance is not a constraint,
+a higher-precision IEC 60559 format is the natural choice.
+However, the availability and efficiency of hardware support vary.
+
+Two-component types address this gap by building higher accuracy arithmetic
+from the floating-point format that the target hardware may execute more
+efficiently. Performance and sufficient implementation freedom to achieve it
+are therefore the main focus of the proposed design decisions.
+
 
 ## 1. Preferred direction
 
@@ -44,19 +57,20 @@ The preferred design is:
 4. Round-to-nearest, ties-to-even component normalization; bounded-error basic
    arithmetic rather than a requirement for correctly rounded composite results.
 5. FF/DD operations follow their specified rounding policy regardless of
-   the caller’s selected rounding mode. Floating-point exception flags describe
-   the overall FF/DD operation; intermediate component calculations do not
-   independently affect the caller’s flags.
+   the caller’s selected rounding mode. Floating-point exception behavior is
+   implementation-defined, including the visibility of exceptions from
+   intermediate component calculations.
 6. Value-set containment for mixed real floating expressions; a diagnostic when
    neither operand type can represent every finite value of the other.
 7. Direct literals, conversion from and to text, classification, component
    construction/extraction, and a small required mathematical function set.
+   Distinguish adjacency in the full value set (`nextafter`) from stepping at
+   nominal precision (the proposed `nextcanonical` extension).
 8. Complex arithmetic and a complete transcendental library are deferred.
 
 The numerical choices below favor existing error-free-transformation techniques
 and a portable minimum contract. They do not mandate a particular algorithm,
-FMA instruction, native component type, or hardware implementation. A separately
-published TS remains a possible first vehicle for the same design.
+FMA instruction, native component type, or hardware implementation.
 
 ## 2. Integration plan
 
@@ -68,9 +82,9 @@ paragraph numbers and the final annex letter must be reconciled against the
 working draft used for submission. `Y` denotes a new annex, separate from the
 existing annex for IEC 60559 interchange and extended types.
 
-The following is an integration checklist, not an instruction to copy historical
-wording. In particular, this proposal adds no default argument promotion for the
-new types. [N2844](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n2844.pdf)
+The following is an integration checklist. In particular, this proposal adds
+no default argument promotion for the new types.
+[N2844](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n2844.pdf)
 removed an unintended promotion requirement from N2601.
 
 | Location in C | Proposed integration |
@@ -83,7 +97,7 @@ removed an unintended promotion requirement from N2601.
 | Expressions; constant expressions | Apply Y.6 to arithmetic and folding; preserve semantic rounding points. |
 | Type specifiers; initialization | Add each spelling as a complete type specifier; ordinary scalar initialization applies. |
 | `<float.h>` | Add two-component characteristics and explain exclusions from ordinary model formulas. |
-| `<fenv.h>` | Specify public exceptions and independence from dynamic rounding. |
+| `<fenv.h>` | Document implementation-defined exception behavior and specify independence from dynamic rounding. |
 | `<math.h>` | Extend classification and comparisons; add required suffixed functions and component access. |
 | `<stdlib.h>`; `<wchar.h>` | Add direct text conversion functions. |
 | `<tgmath.h>` | Dispatch supported generic operations using Y.4; diagnose unsupported combinations. |
@@ -103,11 +117,74 @@ sets. Existing standard and IEC floating types keep their existing contracts.
 In particular, optional bounded-error arithmetic must not be introduced through
 a blanket extension of IEC operator bindings.
 
+### 2.3 Proposed edits to the language clauses
+
+The following insertions accompany Annex Y. Clause and subclause numbers refer
+to N3220, the editorial basis identified in 2.1; paragraph placement and the
+final annex letter are editorial.
+
+**4, Conformance; 6.10.10.4, Conditional feature macros.** Add Annex Y to the list of
+conditional normative facilities. Add the following predefined macros to the
+conditional feature macro list:
+
+```text
+__STDC_TWO_COMPONENT_FLOATING__  20yymmL, conformance to Annex Y
+__STDC_FLOAT_FLOAT__            20yymmL, support for _FloatFloat under Annex Y
+__STDC_DOUBLE_DOUBLE__          20yymmL, support for _DoubleDouble under Annex Y
+```
+
+**6.2.5, Types.** After the classification of real floating types, insert:
+
+> The two-component floating types are `_FloatFloat` and `_DoubleDouble`, when
+> supported. The real floating types also include the two-component floating
+> types. Their value sets, conversions, and operations are specified in Annex Y.
+> Neither is compatible with any other type. No corresponding complex type is
+> specified. When a two-component type is involved, the common-type rules in
+> Y.4.3 take precedence over the ordinary floating common-type rules.
+
+**5.2.5.3.3, Characteristics of floating types `<float.h>`.** Before the
+single-significand model, insert:
+
+> For two-component floating types, the value model and characteristics in Y.2
+> and Y.3 apply in place of the single-significand model and formulas in this
+> subclause. The macros describing standard floating types retain their existing
+> meanings. `FLT_EVAL_METHOD` does not specify evaluation of two-component types.
+
+**6.3.1, Arithmetic operands; 6.3.1.8, Usual arithmetic conversions.** Insert:
+
+> A conversion involving a two-component type shall satisfy Y.4. A mixed-operand
+> combination rejected by Y.4.3 violates a constraint wherever this document
+> requires the usual arithmetic conversions, including conditional expressions,
+> comparisons, and compound assignment. These requirements do not prohibit an
+> explicit conversion permitted by Y.4.
+
+**6.4.1, Keywords; 6.4.4.3, Floating constants; 6.7.3.1, Type specifiers —
+General.** Add `_FloatFloat` and `_DoubleDouble` to the keyword list in 6.4.1
+and each as an individual alternative in the permitted type-specifier
+combinations in 6.7.3.1. Add `ff`, `FF`, `ddw`, and `DDW` as alternatives in
+the floating-suffix grammar in 6.4.4.3, with the constraints and types in Y.5.
+
+**6.5.1, Expressions — General; 6.6, Constant expressions; 6.5.3.3, Function
+calls.** Insert the evaluation requirements in 6.5.1 and 6.6, and the
+default-argument-promotion requirement in 6.5.3.3:
+
+> The value and evaluation requirements of Y.6 apply to expressions of
+> two-component type, including arithmetic constant expressions. The default
+> argument promotions leave these types unchanged.
+
+**Library clauses and summaries.** Add cross-references to Y.3 and Y.7–Y.12 in
+the affected clauses: 5.2.5.3.3 (`<float.h>`), 7.6 (`<fenv.h>`), 7.12
+(`<math.h>`), 7.24 (`<stdlib.h>`), 7.27 (`<tgmath.h>`), and 7.31 (`<wchar.h>`).
+Add the identifiers enumerated in Y.14 to Annex B (Library summary) and the
+implementation-defined properties to J.3 (Implementation-defined behavior).
+No change to formatted-I/O conversion syntax is proposed.
+
 ## 3. Candidate Annex Y — Two-component floating types (normative)
 
-The numbered paragraphs in this section are candidate requirements. Notes marked
-**Editorial — open** are outside the proposed normative text. All names introduced
-here, other than the user-requested type names, are provisional.
+The numbered paragraphs in this section are candidate requirements. Notes and
+design rationale are informative. Alternatives in section 5 do not qualify a
+requirement unless that requirement explicitly makes a choice implementation-
+defined. Names and numerical constants are proposed choices for review.
 
 ### Y.1 Scope and conditional support
 
@@ -129,6 +206,25 @@ gradual underflow, infinities, and NaNs specified here, by emulation if necessar
 [4] The feature macros describe the translation and execution mode in use.
 An implementation mode that does not meet this annex's requirements shall not
 advertise conformance to this annex.
+
+[5] A freestanding implementation may advertise language support under this
+annex without providing the hosted mathematical and character-conversion
+functions. It shall provide the characteristics in Y.3 and the semantic component
+interfaces in Y.8. A hosted implementation advertising support shall provide all
+the associated facilities required by this annex. The implementation shall
+document execution modes and ABI options needed to use separately translated
+two-component objects and functions together.
+
+[6] When `_FloatFloat` is supported, `_Float32` shall also be provided as a
+distinct real floating type with binary32 values and representation. When
+`_DoubleDouble` is supported, the corresponding requirement applies to `_Float64`
+and binary64. If already provided under the IEC types annex, these are the same
+types. Their provision under this paragraph alone does not imply support for
+other IEC types or permit an IEC conformance macro to be defined. In the absence
+of that annex, their core syntax, conversions, and operators shall follow those
+of the corresponding IEC binary format; no associated suffixed mathematical
+function family is required by this paragraph. Their exception behavior when
+used independently of a two-component operation is implementation-defined.
 
 ### Y.2 Types, values, and representation
 
@@ -167,7 +263,23 @@ conversion, or library function shall be canonical.
 significand. Low-component underflow reduces accuracy near zero; widely separated
 nonzero components permit values absent from a fixed-precision `2p` format.
 
-**Editorial — open D04, D05:** The range cap at `M` is a deliberate provisional
+[5] Write `V` for the finite value set, `N` for the least positive normal
+component, and `C(v)` for the canonical pair of a represented finite nonzero value
+`v`: its high component is `RNc(v)` and its low component is the exact residual
+`v - RNc(v)`. The zero conventions in paragraph 2 complete this definition.
+Canonicalization preserves the represented value; it does not discard sparse
+low components. These are semantic requirements, not required instruction
+sequences or storage formats.
+
+[6] Define the conversion map `Q(x)` for finite real `x` with `|x| <= M` by
+forming `h0 = RNc(x)`, `l0 = RNc(x - h0)`, and returning `C(h0 + l0)`.
+When the sum is zero, use the sign of `x`, including its sign when `x` is zero.
+For `|x| > M`, `Q(x)` is the infinity of the sign of `x`. The source and
+residual in this definition are exact mathematical quantities. `Q` is a result
+specification and does not require arbitrary-precision calculation at execution
+time. For represented inputs it is the identity, including signed zero.
+
+NOTE (D04, D05) The range cap at `M` is a deliberate proposed
 choice. It excludes canonical pairs just beyond the largest component value,
 and simplifies overflow. The alternative is to admit all finite canonical
 pairs and derive their exact maximum and overflow threshold. Review both choices
@@ -210,6 +322,8 @@ integer characteristics are integer constant expressions.
 | `TRUE_MIN` | Least positive nonzero value | `2^-149` | `2^-1074` |
 | `MAX` | Greatest finite value under the selected range cap | binary32 `M` | binary64 `M` |
 | `NOMINAL_EPSILON` | Nominal relative spacing scale `2^(1-2p)` | `2^-47` | `2^-105` |
+| `NOMINAL_GRID_MIN` | Least positive binade boundary whose nominal-grid spacing is at least `eta` | `2^-102` | `2^-969` |
+| `EXACT_DECIMAL_DIG` | Sufficient significant decimal digits for exact finite output; not required to be minimal | 200 | 1400 |
 
 [2] `NOMINAL_EPSILON` is not the distance to the next representable value above
 one. This annex does not infer ordinary `DIG`, `DECIMAL_DIG`, or `MANT_DIG`
@@ -221,30 +335,26 @@ semantic result requirements of Y.6, independently of `FLT_EVAL_METHOD`.
 Wider private calculations are permitted only when the observable results
 satisfy those requirements at each required evaluation point.
 
-**Editorial — open D14:** A submission needs final macro names, a full-accuracy
-lower boundary, and proved decimal input/output bounds. Approximately 14/32
-decimal digits of ordinary arithmetic accuracy are not sufficient evidence for
-round-tripping every sparse pair. Reusing the usual limits family would require
-explicit exceptions to its formulas and descriptions. Dedicated names are
-preferred in this draft to keep that distinction visible.
+[4] Output in `g` format with precision `FF_EXACT_DECIMAL_DIG` or
+`DD_EXACT_DECIMAL_DIG`, respectively, shall preserve a finite value exactly when
+read by the corresponding input function in the same locale. These bounds also
+apply when both conversions use the C locale. They do not promise that a
+shortest round-trip representation has that many digits.
+
+NOTE Every finite value is an integral multiple of `eta`. Consequently it has
+a terminating decimal expansion. For binary32-based pairs its exact decimal
+coefficient needs fewer than 200 significant digits, and for binary64-based
+pairs fewer than 1400. The deliberately conservative bounds avoid identifying
+nominal arithmetic accuracy with sparse-pair round-trip precision.
 
 ### Y.4 Conversions
 
 #### Y.4.1 Conversion to a two-component type
 
-[1] For a finite exact source value `x` with `|x| <= M`, conversion to a
-two-component type shall compute the mathematical pair
-
-```text
-h0 = RNc(x)
-l0 = RNc(x - h0)
-```
-
-and return the canonical representation of the exact sum `h0 + l0`. The
-residual is computed from the exact source value, without first narrowing the
-source to the component format. An exactly representable source is preserved.
-Zero preserves its sign. Values with magnitude greater than `M` produce signed
-infinity and the overflow and inexact exceptions.
+[1] Conversion of an exact finite source value `x` to a two-component type
+shall return `Q(x)` for the destination type. An exactly representable source is
+preserved, including the sign of zero. The source is not first narrowed to a
+component type. Floating-point exception behavior is specified by Y.10.
 
 [2] These rules apply to integer sources, real floating sources, floating
 constants, and numeric character sequences. Infinities retain their sign; NaNs
@@ -261,8 +371,9 @@ conversion rules, including their range restrictions.
 
 [2] Conversion to another real floating type uses the exact represented sum,
 rounded once to the destination format. When the implementation supplies an
-IEC 60559 binding for that destination, its rounding-direction and exceptional
-conversion rules apply. Otherwise the implementation-defined choices permitted
+IEC 60559 binding for that destination, its rounding-direction and special-value
+conversion rules apply, except that floating-point exception behavior is specified
+by Y.10. Otherwise the implementation-defined choices permitted
 for ordinary floating conversion apply to the exact sum, not to `h` alone.
 
 [3] Conversion to `_Bool` tests whether the represented value compares unequal
@@ -331,6 +442,13 @@ constants. They do not designate `_DoubleDouble`.
 name a supported type or write a constant of that type. A component initializer
 list such as `{hi, lo}` is not a scalar construction facility.
 
+[5] An implementation providing a component interchange type under Y.1 shall
+recognize the corresponding `_Float32` or `_Float64` keyword and complete type
+specifier without a header. Existing literal suffixes for these types, if
+provided by the IEC types annex, retain their meanings; this annex does not
+require additional component literal suffixes on its own. Component values can
+be obtained by conversion from integer, floating, or two-component values.
+
 ### Y.6 Expressions and evaluation
 
 #### Y.6.1 Basic arithmetic
@@ -356,19 +474,17 @@ shall follow round-to-nearest IEC 60559 addition/subtraction rules; multiplicati
 and division use the exclusive-or of operand signs. A nonzero result rounded to
 zero retains the sign of `z`.
 
-[3] The provisional preferred coefficient is `K_op = 8` for each of the four
-operators. The same contract applies to the underlying operation in compound
-assignment and increment/decrement.
+[3] The required coefficient `K_op` is 8 for addition, subtraction,
+multiplication, and division. The same contract applies to the underlying
+operation in compound assignment and increment/decrement. For a nonzero exact
+result, a nonzero delivered result shall have its sign. Addition of zero,
+subtraction of zero, multiplication by one, and division by one shall preserve
+the other operand's value exactly, subject to the signed-zero and NaN rules.
 
-**Editorial — open D06, adoption blocker:** Paragraphs 2–3 are a proposed
-minimum guarantee, not a claim that an existing algorithm satisfies it over
-this complete domain. Validate or replace the coefficients and the additive
-underflow term with proofs and implementation experiments for both component
-formats, including cancellation, division, subnormals, and range boundaries.
-Relative error is measured against the exact result, not an input magnitude.
-An operator-specific bound is preferable to weakening cancellation behavior.
-If the proposed bound is too costly, specify the revised bound explicitly;
-do not replace it by implementation-defined accuracy.
+NOTE The coefficient and absolute underflow allowance are concrete proposed
+requirements, not established performance results. D06 records their numerical
+and implementation review. An implementation may choose different algorithms
+for different ranges or operand classes while meeting the stated bounds.
 
 [4] Results are not required to be correctly rounded to the nearest canonical
 pair or bitwise identical between implementations. An implementation shall
@@ -377,18 +493,34 @@ document its accuracy guarantees and any stronger reproducibility guarantee.
 #### Y.6.2 Exceptional results
 
 [1] If a finite exact result has magnitude greater than `M`, the result shall
-be the infinity of its sign and overflow and inexact shall be raised. Invalid
-operations, division by zero, infinity arithmetic, and quiet-NaN propagation
-shall use the corresponding IEC 60559 operation's special-value rules.
+be the infinity of its sign. If an operand is NaN, the result is NaN. For other
+special operands, the following result rules apply; `s` denotes the exclusive-or
+of the operand signs:
 
-[2] Comparisons with quiet NaNs shall use the quiet/signaling distinction of
-the corresponding C comparison operation or macro. NaN payload selection is
-not specified by this annex.
+| Operation and operands | Result |
+| --- | --- |
+| Addition of opposite infinities | NaN |
+| Addition with one infinity or two equal-sign infinities | That signed infinity |
+| Subtraction involving infinity | Apply the addition rule after reversing the second sign |
+| Zero multiplied by infinity | NaN |
+| Other multiplication involving infinity | Infinity with sign `s` |
+| Zero divided by zero; infinity divided by infinity | NaN |
+| Nonzero finite value divided by zero | Infinity with sign `s` |
+| Infinity divided by a finite value, including zero | Infinity with sign `s` |
+| Finite value divided by infinity | Zero with sign `s` |
+| Zero divided by a nonzero finite value | Zero with sign `s` |
 
-**Editorial — open D05, D09:** The overflow rule deliberately uses the exact
+Floating-point exception behavior for every row is specified by Y.10; a result
+rule does not imply a requirement to raise a corresponding flag.
+
+[2] Comparisons with NaNs shall produce the corresponding C comparison operation
+or macro's unordered results. Floating-point exception behavior is specified by
+Y.10. NaN payload selection is not specified by this annex.
+
+NOTE (D05) The overflow result rule deliberately uses the exact
 result and the chosen finite cap, rather than an unspecified component
-instruction's overflow. The final wording must reconcile this with the selected
-underflow/tininess and exception rules in Y.10.
+instruction's overflow. This specifies the result value, independently of the
+implementation-defined exception behavior in Y.10.
 
 #### Y.6.3 Evaluation and constant expressions
 
@@ -400,6 +532,14 @@ expression. `FP_CONTRACT` does not authorize violating those requirements.
 [2] Component calculations are an implementation technique. They shall not
 impose a caller-visible rounding-mode precondition. Required residuals shall
 not be discarded by flush-to-zero execution.
+
+An implementation need not materialize a pair or perform a normalization
+instruction after each source operator. It may retain private intermediates,
+use wider registers, select FMA-based algorithms, or combine instructions if
+the resulting observable values are permitted by evaluation of the original
+operators and conversions. Assignment, explicit casts, parameter passing,
+return, volatile access, comparison, and component extraction observe the
+semantic type's value and shall not expose additional private precision.
 
 [3] Two-component constants and arithmetic participate in arithmetic constant
 expressions under the ordinary rules. Translation-time evaluation shall satisfy
@@ -427,9 +567,27 @@ conformance macros, or the existing classification macros' acceptance of the
 new real floating types. It does control the additional library declarations
 and the extensions to `<tgmath.h>` dispatch.
 
+[3] Defining the request macro after an affected header has been included does
+not require that header to expose additional identifiers on reinclusion.
+Changing its value between inclusions of affected headers violates a constraint.
+The identifiers added by this annex are reserved for their specified uses when
+the corresponding facilities are requested. Implementations may provide other
+extensions under their ordinary extension rules.
+
 ### Y.8 Component access in `<math.h>`
 
-[1] The following functions shall be declared for each supported type:
+[1] The following functions using the component interchange types shall be
+declared for each supported two-component type:
+
+```c
+_FloatFloat ff_from_components_f32(_Float32 hi, _Float32 lo);
+void ff_to_components_f32(_FloatFloat x, _Float32 *hi, _Float32 *lo);
+_DoubleDouble dd_from_components_f64(_Float64 hi, _Float64 lo);
+void dd_to_components_f64(_DoubleDouble x, _Float64 *hi, _Float64 *lo);
+```
+
+The following convenience functions shall additionally be declared when `float`
+has binary32 format or `double` has binary64 format, respectively:
 
 ```c
 _FloatFloat ff_from_components(float hi, float lo);
@@ -438,30 +596,31 @@ _DoubleDouble dd_from_components(double hi, double lo);
 void dd_to_components(_DoubleDouble x, double *hi, double *lo);
 ```
 
-[2] The `ff_` functions in paragraph 1 are declared only when `float` has
-binary32 format; the `dd_` functions are declared only when `double` has binary64
-format. If the corresponding interchange types are provided, `<math.h>` shall
-also provide functions named with the additional suffix `_f32` or `_f64`,
-respectively, replacing component parameters and pointed-to types with
-`_Float32` or `_Float64`.
+[2] The convenience functions have the same value semantics as the corresponding
+interchange-component functions. Their declaration does not make `_Float32`
+compatible with `float`, or `_Float64` compatible with `double`. In a
+freestanding implementation required to provide Y.8, `<math.h>` shall expose
+these declarations when requested even if other hosted mathematical functions
+are absent.
 
 [3] Construction computes the exact sum of finite input components and converts
 it by Y.4.1. Inputs need not be normalized or ordered. NaN inputs and opposite
-infinities produce NaN; opposite infinities raise invalid. Otherwise an infinity
-input produces its signed infinity. A zero sum follows the signed-zero rules
-for addition in Y.6.1.
+infinities produce NaN. Floating-point exception behavior is specified by Y.10.
+Otherwise an infinity input produces its signed infinity. A zero sum follows
+the signed-zero rules for addition in Y.6.1. Construction applies `Q` to the
+exact component sum, including when intermediate component addition alone would
+overflow. Construction and extraction of a finite represented value in succession
+shall recover its canonical components exactly.
 
 [4] Extraction stores the canonical semantic components, preserving the sign
 of a zero high component. Each pointer shall point to a writable object of the
 declared component type; the two objects shall be distinct.
 
-**Editorial — open D03, D13:** These convenient bindings cannot be the only
-component interface on a target whose standard types have other formats.
-Preferred completion: require availability of the matching `_Float32`/`_Float64`
-component type when the convenient binding is unavailable, without thereby
-requiring the whole IEC types annex. The precise language and header dependency
-for that limited obligation must be drafted. A dedicated pair/encoding interface
-is the alternative. This is an explicit portability gap in the current wording.
+[5] Extraction of infinity or NaN stores the semantic exceptional components in
+Y.2.3. For a finite input with no NaN payload, extraction followed by construction
+shall preserve its value and the sign of zero. Invalid pointers or overlapping
+output objects have undefined behavior, as for other library functions requiring
+distinct writable objects.
 
 ### Y.9 Mathematical functions in `<math.h>`
 
@@ -476,59 +635,186 @@ to each name in the following list:
 
 ```text
 fabs  copysign  fmin  fmax
-sqrt  frexp  ldexp  scalbn  ilogb
+sqrt  frexp  ldexp  scalbn  ilogb  nextafter  nextcanonical
 ceil  floor  trunc  round
 ```
 
-Replace each `double` parameter and return type in the corresponding principal
-function's synopsis with `_FloatFloat` or `_DoubleDouble`, respectively. Other
-parameter and return types remain unchanged. For example:
+The complete additional mathematical function synopses are:
 
 ```c
+_FloatFloat fabsff(_FloatFloat x);
+_FloatFloat copysignff(_FloatFloat x, _FloatFloat y);
+_FloatFloat fminff(_FloatFloat x, _FloatFloat y);
+_FloatFloat fmaxff(_FloatFloat x, _FloatFloat y);
 _FloatFloat sqrtff(_FloatFloat x);
+_FloatFloat frexpff(_FloatFloat x, int *exp);
+_FloatFloat ldexpff(_FloatFloat x, int exp);
+_FloatFloat scalbnff(_FloatFloat x, int n);
+int ilogbff(_FloatFloat x);
+_FloatFloat ceilff(_FloatFloat x);
+_FloatFloat floorff(_FloatFloat x);
+_FloatFloat truncff(_FloatFloat x);
+_FloatFloat roundff(_FloatFloat x);
+_FloatFloat nextafterff(_FloatFloat x, _FloatFloat y);
+_FloatFloat nextcanonicalff(_FloatFloat x, _FloatFloat y);
+
+_DoubleDouble fabsddw(_DoubleDouble x);
+_DoubleDouble copysignddw(_DoubleDouble x, _DoubleDouble y);
+_DoubleDouble fminddw(_DoubleDouble x, _DoubleDouble y);
+_DoubleDouble fmaxddw(_DoubleDouble x, _DoubleDouble y);
 _DoubleDouble sqrtddw(_DoubleDouble x);
 _DoubleDouble frexpddw(_DoubleDouble x, int *exp);
+_DoubleDouble ldexpddw(_DoubleDouble x, int exp);
 _DoubleDouble scalbnddw(_DoubleDouble x, int n);
+int ilogbddw(_DoubleDouble x);
+_DoubleDouble ceilddw(_DoubleDouble x);
+_DoubleDouble floorddw(_DoubleDouble x);
+_DoubleDouble truncddw(_DoubleDouble x);
+_DoubleDouble roundddw(_DoubleDouble x);
+_DoubleDouble nextafterddw(_DoubleDouble x, _DoubleDouble y);
+_DoubleDouble nextcanonicalddw(_DoubleDouble x, _DoubleDouble y);
 ```
 
-[3] Sign operations and finite selection operations return exact values.
-Decomposition, scaling, and integral rounding refer to the exact sum; when a
-result requires conversion to the two-component destination, Y.4.1 applies.
-`sqrt` uses the Y.6 error bound with provisional coefficient 8. Domain and
-special-value behavior follow the corresponding principal function except for
-the independent rounding policy and public exception rules of this annex.
+[3] In the following rules, inputs denote exact represented values and `Q` is
+for the result type. Unless another rule applies, a NaN argument produces NaN.
+All functions follow the independent rounding policy of this annex. Exception
+flags, intermediate exceptions, and supported traps follow Y.10.
 
-**Editorial — open D15:** Prove the square-root bound. Specify decomposition
-when one component underflows on rescaling: `frexp` cannot promise exact
-reconstruction for every sparse pair. Resolve integral results that are not
-members of the value set and retain one explicit conversion step. Fully expand
-the prototypes and per-function exceptions before submission. `fma`, `nextafter`,
-`nexttoward`, remainder functions, correctly rounded functions, and transcendental
-functions are deferred in the preferred initial scope. In particular, do not
-quietly assign a fixed-precision meaning to adjacency or to fused arithmetic.
+| Function family | Finite-value result |
+| --- | --- |
+| `fabs` | Exact absolute value, including positive zero for either zero sign. |
+| `copysign` | Exact magnitude of the first operand with the sign of the second; this sign rule also applies to zero and infinity. NaN result payloads remain unspecified. |
+| `fmin`, `fmax` | The selected operand value, compared as exact sums. If exactly one argument is NaN, return the other. If both are NaN, return NaN. For opposite zero signs, `fmin` returns negative zero and `fmax` positive zero. |
+| `sqrt` | For positive `x`, a nonnegative finite `r` with `abs(r - sqrt(x)) <= 8 * u^2 * sqrt(x) + eta`. Preserve either signed zero. Return positive infinity for positive infinity and NaN for negative nonzero input. |
+| `ldexp`, `scalbn` | `Q(x * 2^n)`, with mathematical scaling and one application of `Q`. Preserve the input sign on zero and infinity. |
+| `ceil` | `Q(ceiling(x))`. |
+| `floor` | `Q(floor(x))`. |
+| `trunc` | `Q` of the integer obtained by discarding the fractional part of `x`. |
+| `round` | `Q` of the nearest mathematical integer, with halfway cases away from zero. |
+
+[4] Integral-rounding functions preserve infinities. A zero result from an
+integral-rounding function has the sign of its input. An exactly representable
+integer result is returned exactly; an integer not in `V` is converted once by
+`Q`. These functions do not use an intermediate standard floating value.
+
+[5] For finite nonzero `x`, `frexp` chooses the integer `e` such that
+`1/2 <= |x * 2^-e| < 1`, sets `m = Q(x * 2^-e)`, and stores `e` in `*exp`.
+If rounding gives `|m| = 1`, it instead returns `m/2` exactly and stores `e+1`.
+For zero, it returns the input zero and stores zero. For infinity or NaN, it
+returns the corresponding infinity or NaN and stores zero. `exp` shall point to
+a writable `int` object. The result significand is within the stated interval,
+but loss of a sparse residual during scaling means exact reconstruction is not
+required. The error is precisely that of the specified `Q` conversion.
+
+[6] For finite nonzero `x`, `ilogb` returns the unique integer `k` such that
+`2^k <= |x| < 2^(k+1)`. It returns `FP_ILOGB0` for zero, `FP_ILOGBNAN` for NaN,
+and `INT_MAX` for infinity. It examines the exact represented value, including
+at powers of two when a negative low component changes the exponent.
+
+[7] If `math_errhandling & MATH_ERRNO` is nonzero, negative nonzero input to
+`sqrt` sets `errno` to `EDOM`; a finite nonzero scaling result beyond `M`, or
+strictly between zero and `eta`, sets `errno` to `ERANGE`. Other successful
+finite calls shall not change `errno`. The `ilogb` zero, infinity, and NaN cases
+are domain errors under the same `MATH_ERRNO` condition. The prescribed return
+values apply independently of exception support.
+
+NOTE These are proposed result and error requirements for a limited family.
+`fma`, `nexttoward`, remainder functions, and transcendental functions are not
+added by this revision. The square-root coefficient, like the operator
+coefficients, remains subject to numerical validation under D06/D15.
+
+#### Y.9.1 Adjacency and the proposed `nextcanonical` extension
+
+[1] The `nextafterff` and `nextafterddw` functions return the adjacent value
+in the full value set of their result type, in the direction of the second
+argument. They do not step by the nominal epsilon or an arithmetic error bound.
+If the arguments compare equal, the result is the second argument, including
+its sign when zero. NaN arguments produce NaN. At a finite endpoint, stepping
+outward produces the corresponding infinity; stepping inward from infinity
+produces the corresponding finite endpoint. Floating-point exception behavior
+is implementation-defined as specified by Y.10.
+
+[2] For nominal-precision stepping, define `G` to be the subset of `V` containing
+zero and those nonzero values expressible as `m * 2^e` with integral `m`, integral
+`e`, and `0 < |m| < 2^(2p)`. Thus membership requires at most `2p` significant
+binary digits as well as membership in the actual finite value set. The
+component range and `eta` still apply; no values below `eta` are introduced.
+
+[3] The proposed library extension `nextcanonicalff` or `nextcanonicalddw`
+returns a value as follows, in the order specified:
+
+- If either argument is NaN, return NaN.
+- If `x == y`, return `y`, including its zero sign. This also applies when `x`
+  is not in `G`.
+- If `x` is infinity, return the finite endpoint of its sign.
+- Otherwise, when `y > x`, return the least member of `G` strictly greater than
+  `x`; if none exists, return positive infinity.
+- Otherwise return the greatest member of `G` strictly less than `x`; if none
+  exists, return negative infinity.
+
+When a step returns zero, its sign is the sign of `x`. A step from either zero
+to a nonzero direction returns `eta` with the direction's sign. The direction
+need not belong to `G` and is not a limit on the step. At the finite endpoints,
+`G` includes `M` and `-M`. Floating-point exception behavior follows Y.10.
+
+[4] `nextcanonical` does not round the input onto `G` before selecting the next
+value. For off-grid `x` strictly between consecutive grid values `a` and `b`,
+it returns `a` when directed downward and `b` when directed upward. The function
+is included in the proposed function family and generic dispatch as an extension
+introduced by this annex. It does not change the value set or accuracy rules
+of ordinary arithmetic.
+
+[5] For either adjacency family, if `x != y`, a range error occurs when a
+finite `x` produces infinity, or when the result is zero or subnormal according
+to Y.9. If `math_errhandling & MATH_ERRNO` is nonzero, such a range error sets
+`errno` to `ERANGE`. This rule is independent of the implementation-defined
+floating-point exception behavior. Equality, including equal signed zeros,
+does not produce a range error.
+
+NOTE — Two uses of adjacency. Programs use `nextafter` both to obtain the immediate
+representable neighbor and to take a step characteristic of the working
+precision. These uses coincide for conventional fixed-precision binary formats
+away from range boundaries. They differ for two-component types, whose value
+sets include sparse pairs. For example, in the preferred value model:
+
+| Type | Immediate neighbor above 1 | Next value above 1 at nominal precision |
+| --- | --- | --- |
+| `_FloatFloat` | `1 + 2^-149` | `1 + 2^-47` |
+| `_DoubleDouble` | `1 + 2^-1074` | `1 + 2^-105` |
+
+The first interpretation is appropriate for enumerating representable values
+and obtaining a strict representable bound. The second supports algorithms
+that intend a step on the scale of nominal precision. Neither step alone is a
+guaranteed enclosure of a bounded-error arithmetic result. The distinction
+between nominal epsilon and the smallest representable increment also appears
+in [N1871, *Epsilon numbers*](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1871.htm).
+
+NOTE The name `nextcanonical` is proposed for discussion. A pair is already
+canonical under Y.2.2 even when its value is sparse, so its definition needs the
+separate set `G`; normalization alone would not distinguish the operations.
+D21 records alternatives to this name and grid. `nexttoward` is deferred
+because its direction-parameter type needs separate consideration.
 
 ### Y.10 Floating-point environment
 
 [1] Arithmetic and conversion to a two-component type use the policies in this
 annex independently of the dynamic or constant rounding direction. They shall
-not alter the caller's rounding direction or clear preexisting exception flags.
+not alter the caller's rounding direction.
 Conversion out of the type follows Y.4.2.
 
-[2] When the implementation supports the relevant exception flags, operations
-shall raise invalid, divide-by-zero, and overflow for the public events
-specified by this annex. Exceptions arising solely from private component
-calculations shall not be observable. Existing `FENV_ACCESS` obligations apply
-to observation of the environment.
+[2] Floating-point exception behavior for operations, comparisons, conversions,
+and library functions involving two-component types is implementation-defined.
+The implementation shall document which exception flags may be raised or
+cleared, whether exceptions from intermediate component calculations are
+observable, and the handling of signaling NaNs and any supported trapping modes.
+This annex requires no particular behavior for these exceptions and does not
+require suppression of intermediate exceptions or flags corresponding to the
+exact overall operation. Existing `FENV_ACCESS` obligations apply to observation
+of the implementation-defined behavior.
 
-**Editorial — open D09, adoption blocker:** Preferred completion: inexact
-describes whether the delivered value differs from the exact public result;
-underflow describes an inexact public result tiny after rounding, using the
-component normal threshold. It must not describe loss of a private low limb
-alone. Determine implementation cost and whether these two flags should instead
-be explicitly unspecified for bounded-error operations in the initial facility.
-The preferred exact public-flag policy needs implementer evidence and final
-requirements; until then this clause is incomplete. Trapping extensions and
-signaling NaNs also require a consistent documented policy.
+NOTE This freedom concerns floating-point exceptions. The numerical result
+requirements elsewhere in this annex continue to apply when execution completes
+normally. Requirements concerning `errno` are specified separately.
 
 ### Y.11 Numeric character conversions
 
@@ -547,7 +833,13 @@ int strfromddw(char * restrict s, size_t n, const char * restrict format,
 syntax, including hexadecimal input, infinity, and NaN, and its locale and
 end-pointer rules. They convert directly from the exact subject-sequence value
 using Y.4.1, without an intermediate conversion to `double`. Failure to convert
-returns positive zero. Range errors set `errno` to `ERANGE`.
+returns positive zero and, if `endptr` is not null, stores `nptr` in `*endptr`.
+For a successfully converted finite nonzero subject value `x`, a range error
+occurs exactly when `|x| > M` or `|x| < eta`; it sets `errno` to `ERANGE`.
+This includes a nonzero input rounded to zero. An exactly represented subnormal
+value at least `eta` in magnitude is not a range error. Successful conversion
+without a range error shall not change `errno`. Parsed infinity and NaN are not
+range errors. The functions do not depend on the dynamic rounding direction.
 
 [3] The output functions have the corresponding `strfromd` buffer, return-value,
 format-string, and locale rules, applied to the exact represented sum.
@@ -557,26 +849,72 @@ value exactly and preserve signed zero. Sufficiently precise decimal output
 shall permit round-trip recovery of each finite value through the matching
 input function.
 
+The format shall consist of `%`, an optional precision consisting of a period
+and decimal digits, and one of `a`, `A`, `e`, `E`, `f`, `F`, `g`, or `G`.
+Flags, field widths, `*`, length modifiers, additional text, and other
+conversions are not permitted; use of such a format has undefined behavior.
+With explicit precision, finite output is the correctly rounded rendering of
+the exact sum to the requested number of digits, using round to nearest with
+ties to an even last retained digit. The ordinary precision and exponent
+conventions for the selected conversion apply. Without explicit precision,
+decimal conversions use their ordinary default precision and hexadecimal
+conversions provide enough digits for an exact result. A minus sign is emitted
+for negative zero. Infinity and NaN use the spellings of the corresponding
+standard conversions; NaN payload round trips are not required.
+
+If `n` is positive, at most `n-1` output characters are stored, followed by a
+null character. If `n` is zero, no characters are stored and `s` may be null.
+The return value is the number of characters that would have been produced
+without truncation, excluding the terminating null character. An encoding error
+returns a negative value. The return value is not the number actually stored.
+
 [4] Add `wcstoff` and `wcstoddw` to `<wchar.h>`, with the wide-character
 parameters and corresponding lexical and locale behavior of `wcstod`.
 No new formatted-I/O length modifier or conversion specifier is introduced.
 
-**Editorial — open D16:** Finalize the decimal formatting rounding rule,
-provable precision bounds, and underflow/range-error criteria. Exact hexadecimal
-output can be much longer than a nominal 48/106-bit significand suggests because
-the components may be widely separated. Do not promise short output for all
-values. Wide-character input is included; a new wide output family is deferred.
+```c
+_FloatFloat wcstoff(const wchar_t * restrict nptr, wchar_t ** restrict endptr);
+_DoubleDouble wcstoddw(const wchar_t * restrict nptr, wchar_t ** restrict endptr);
+```
+
+[5] The wide-input functions apply the value, rounding, no-conversion, and range
+rules of paragraph 2 to the subject sequence recognized by `wcstod`. All
+character-conversion functions in this clause use the current locale's radix
+character. Their floating-point exception behavior is implementation-defined
+under Y.10; the `errno` requirements above are independent of those exceptions.
+
+NOTE Exact hexadecimal and decimal output can be much longer than a nominal
+48/106-bit significand suggests, because components may be widely separated.
+The exact-output limits in Y.3 provide a sufficient decimal round-trip
+precision. A wide-character output family is not added by this proposal.
 
 ### Y.12 Type-generic macros
 
 [1] With the request macro in Y.7 enabled, the type-generic macros corresponding
-to the functions required by Y.9 shall accept two-component arguments. If any
-generic argument has two-component type, determine the common type using Y.4.3;
-integer generic arguments are treated as that two-component type before applying
-the common-type rule to remaining arguments. Invoke the function corresponding
-to the selected type.
+to the functions required by Y.9 shall accept two-component arguments. For each
+family listed in Y.9, `<tgmath.h>` shall define a function-like macro with the
+unsuffixed family name, adding it if not already specified for that header. Add
+`nextcanonical` as a function-like macro. Its two arguments are generic; the
+macro selects the corresponding two-component function. If no generic argument
+has two-component type, use of `nextcanonical` violates a constraint.
 
-[2] A two-component argument to a type-generic operation for which this annex
+[2] If any generic argument has two-component type, treat integer generic
+arguments as `_DoubleDouble` if any generic argument has that type, and as
+`_FloatFloat` otherwise. Determine the common type using Y.4.3 and invoke its
+corresponding function. Parameters not generic in the ordinary macro remain
+nongeneric: the exponent parameter of `ldexp` and `scalbn`, and the pointer
+parameter of `frexp`, are not used to choose a type. An integer generic
+argument with no two-component generic argument retains the ordinary macro's
+existing treatment.
+
+For a macro name newly added by this annex other than `nextcanonical`, a call
+without two-component generic arguments uses the ordinary `<tgmath.h>`
+common-type rules and the corresponding standard or supported IEC function.
+Non-real generic arguments to any newly added macro violate a constraint. Every generic
+macro added or extended here shall evaluate each argument exactly once, apart
+from unevaluated type determination.
+
+[3] A two-component argument to a type-generic operation for which this annex
 provides no corresponding function violates a constraint. A mixed combination
 rejected by Y.4.3 also violates a constraint. Neither case silently invokes a
 `double` function. Ordinary `_Generic` distinguishes the new types even when
@@ -590,6 +928,8 @@ Examples on the conventional binary32/binary64 mapping:
 | `fmax(1.0ddw, 2)` | `fmaxddw` |
 | `fmax(1.0ff, 2.0f)` | `fmaxff` |
 | `fmax(1.0ff, 2.0)` | Diagnostic; the type value sets are incomparable |
+| `nextcanonical(1.0ddw, 2)` | `nextcanonicalddw` |
+| `nextafter(1.0ff, 2.0ff)` | `nextafterff` |
 | `sin(1.0ddw)` | Diagnostic in the initial facility |
 
 ### Y.13 Complex arithmetic and external encodings
@@ -599,6 +939,33 @@ interchange formats, or encoding-conversion functions. Conversion through
 character sequences or the semantic component interface is available for
 interoperation. Compatibility with an existing ABI type requires an explicit
 implementation mapping; equal size alone does not establish compatibility.
+
+### Y.14 Summary of required documentation and identifiers
+
+[1] An implementation shall document the following implementation-defined
+properties for each supported type:
+
+- Object size, alignment, padding, byte encodings, and supported signaling-NaN
+  representations (Y.2.3).
+- All floating-point exception behavior described in Y.10, including any
+  dependence on execution mode, optimization options, or operand classes.
+- Any conversion choices left implementation-defined for non-IEC destination
+  types (Y.4.2), and the finite value sets needed to apply Y.4.3 to supported
+  implementation-defined floating types.
+- Applicable execution modes and interoperability requirements for separately
+  translated code (Y.1), and supported trapping extensions (Y.10).
+
+[2] The identifiers added to standard headers consist of the characteristics
+formed from `FF_` and `DD_` with the suffixes in Y.3; the request macro in Y.7;
+the component functions in Y.8; the mathematical functions listed in Y.9;
+the narrow and wide conversion functions in Y.11; and the `nextcanonical`
+type-generic macro in Y.12. The predefined conformance macros in Y.1 are
+available without including a header.
+
+[3] Implementations may document stronger accuracy, reproducibility, exception,
+or interoperability guarantees. Such guarantees do not change the minimum
+requirements of this annex or the constraints on strictly conforming uses of
+its types and identifiers.
 
 ## 4. Illustrative use
 
@@ -639,34 +1006,38 @@ implementations unless the wording explicitly says so.
 
 | ID | Topic | Preferred path in this draft | Alternatives / decision evidence needed |
 | --- | --- | --- | --- |
-| D01 | Vehicle and scope | Optional normative annex with coordinated core edits; both component widths in one design. | Standalone TS first; library-only facility; mandatory core types. Publication route remains a committee decision. |
-| D02 | Availability | Independently optional types, umbrella/version macros, common header request macro. | Require both types; require IEC binary/type-annex conformance; always expose declarations. Check freestanding obligations and macro naming. |
-| D03 | Component formats | Binary32 and binary64, independent of ordinary C type mappings. | Define pairs of the implementation's `float`/`double`; generalized family. Complete component access on nonmatching targets. |
+| D01 | Scope and form of support | Optional normative annex with coordinated core edits; both component widths in one design. | Library-only facility; mandatory core types. |
+| D02 | Availability | Independently optional types, umbrella/version macros, common header request macro; explicit hosted and freestanding obligations in Y.1. | Require both types; require IEC binary/type-annex conformance; always expose declarations. Review the freestanding subset and macro naming. |
+| D03 | Component formats | Binary32 and binary64 independent of ordinary C type mappings; require the matching component interchange type and interface, with convenience bindings when standard types match. | Define pairs of the implementation's `float`/`double`; generalized family; encoding-only component access. Review the limited component-type obligation in Y.1. |
 | D04 | Value set and normalization | Exact sum of canonical RN-even pairs, including sparse pairs. | Fixed `2p` significand; weaker nonoverlap; multiple admissible decompositions; augmented ties-toward-zero normalization. Test uniqueness at binade boundaries. |
 | D05 | Finite endpoints | Cap finite magnitude at component `M`; overflow beyond the exact cap. | Admit the larger canonical-pair maximum; choose a rounding-dependent overflow threshold. Derive endpoints and migration impact. |
-| D06 | Operator accuracy | Explicit, cancellation-sensitive relative-plus-absolute bounds; provisional `8u^2 |z| + eta`. **Adoption blocker.** | Prove operator-specific coefficients or select correctly rounded arithmetic. Validate near underflow/overflow and algorithm cost; do not cite nominal precision as proof. |
+| D06 | Operator accuracy | Explicit proposed requirement `8u^2 |z| + eta`, measured against the exact result, plus sign and identity rules in Y.6. | Numerical validation and implementation cost remain adoption blockers. Review operator-specific coefficients and the underflow allowance, or choose a different accuracy contract. |
 | D07 | Rounding direction | RN-even normalization; fixed policy for pair-producing operations, independent of caller mode. | Require caller `FE_TONEAREST`; honor all dynamic modes; separate arithmetic profiles. Assess cost of preserving environment on accelerators. |
 | D08 | Augmented arithmetic | Independent semantics; permit augmented helpers as an implementation technique if results satisfy this contract. | Require IEC augmented helpers or their ties-toward-zero rule. Demonstrate cost and compatibility at halfway cases. |
-| D09 | Environment | Public-operation flags, hidden internal exceptions; exact public inexact/tininess policy preferred. **Adoption blocker.** | Leave inexact/underflow unspecified; weaker environment profile. Resolve trapping, signaling NaNs, tininess boundary, and `math_errhandling`. |
+| D09 | Floating-point exceptions | Implementation-defined behavior for flags, intermediate exceptions, signaling NaNs, and supported trapping modes; no prescribed exception behavior. | Stronger portable exception guarantees could be considered if justified by implementation experience and cost. |
 | D10 | Mixed arithmetic | Value-set containment, two-component preference on equal sets, diagnostic for incomparable sets. | Total nominal-precision rank; always convert toward pair types; promote to a third type. Review usability of DD/binary128 and DD/extended80 combinations. |
-| D11 | Conversions | Two-stage RN-even conversion into pairs; one conversion of the exact sum on exit. | Nearest canonical-pair rounding; dynamic rounding for all conversions; bounded-error conversion. Verify canonicalization, range and flags. |
+| D11 | Conversions | Two-stage RN-even conversion into pairs; one conversion of the exact sum on exit. | Nearest canonical-pair rounding; dynamic rounding for all conversions; bounded-error conversion. Verify canonicalization and range; exception behavior follows D09. |
 | D12 | Syntax and names | `_FloatFloat`, `_DoubleDouble`; `ff`/`FF`, `ddw`/`DDW`; complete specifiers and no default promotions. | Other suffixes or constructor-only constants. `dd`/`DD` are already decimal suffixes. Review function suffixes for library namespace conflicts. |
 | D13 | Representation and ABI | Abstract scalar objects with semantic component APIs, no fixed layout. | Mandatory two-scalar layout; standard encoding; compatibility alias for IBM `long double`/`__ibm128`. Compare normalization, range, NaNs, and ABI behavior first. |
-| D14 | Characteristics | Dedicated component/nominal macros; explicit sparse-pair caveats. | Reuse ordinary limits families with amended definitions. Derive full-accuracy threshold and decimal round-trip guarantees. |
-| D15 | Mathematical library | Small mandatory set plus classification and component access. | Complete `<math.h>` family; separate optional library profile; only basic arithmetic. Finish per-function contracts; decide adjacency, fused operations, and decomposition semantics. |
-| D16 | Text and I/O | Direct narrow/wide input, narrow `strfrom` output, exact hex round trips; no new variadic I/O syntax. | New length modifier; pair-based text; only hexadecimal input/output. Finish decimal rounding, precision bounds, locales, and `ERANGE` rules. |
+| D14 | Characteristics | Dedicated component/nominal macros, nominal-grid lower boundary, and conservative exact decimal digit bounds of 200/1400. | Reuse ordinary limits families with amended definitions; tighter sufficient digit bounds; additional accuracy-region queries. Do not confuse nominal precision with sparse-pair spacing. |
+| D15 | Mathematical library | Complete synopses and result/error rules for the limited family in Y.9, including rounded `frexp` decomposition when sparse residuals cannot survive scaling. | Complete `<math.h>` family; separate optional library profile; only basic arithmetic. Validate square-root cost/bounds and the chosen decomposition contract. Fused operations remain deferred. |
+| D16 | Text and I/O | Direct narrow/wide input, RN-even formatting of exact sums, exact hex output, decimal round trips, explicit range errors and buffer rules; no new variadic I/O syntax. | New length modifier; pair-based text; only hexadecimal input/output; different range-error criteria. Review output cost separately from arithmetic cost. |
 | D17 | Evaluation | Per-operator contracts, no unadvertised FTZ, folding within the same bounds. | Excess evaluation formats; stronger bitwise reproducibility; separate fast arithmetic profile. Test optimizer and constant-evaluator behavior. |
 | D18 | Generic dispatch | Use the same common-type rule; diagnose absent functions and invalid mixtures. | Implicit narrowing; library-only named calls; broader generic rules. Check interactions with all existing `<tgmath.h>` macros. |
 | D19 | Complex, vectors, reductions | Defer corresponding complex types, vector interfaces, reductions, and MPI bindings. | Include them initially. No implied exact or order-independent reduction guarantee. |
 | D20 | Object and implementation modes | Ordinary scalar qualification/atomic rules; conformance macros reflect active mode. | Fixed lock-free representation; different guarantees under optimization flags. Document alignment, padding, atomics, ABI, and mode interoperability. |
+| D21 | Two uses of adjacency | Full-value-set `nextafter`; the proposed `nextcanonical` extension selects a strict neighbor on the explicit `2p`-digit subset `G`, with off-grid, zero, infinity, endpoint, and generic rules in Y.9.1/Y.12. | Different model grid; round onto the grid before stepping; another name; defer the extension. Review usability and implementation cost. Canonical pairs already include sparse values. |
 
 ## 6. Work required before adoption wording
 
-The next revision should resolve D06 and D09 first: the rest of the integration
-depends on knowing which numerical and environment guarantees implementers can
-provide. It should also close the portable component-access gap in Y.8 and the
-per-function gaps in Y.9 and Y.11. These are specification tasks, not editorial
-renumbering.
+This revision supplies a concrete candidate contract so subsequent changes can
+replace explicit requirements rather than fill placeholders. Adoption still
+requires validation of the proposed D06 operator and square-root bounds over
+their stated domains, especially underflow, cancellation, and finite endpoints,
+and evidence that the guarantees leave sufficient implementation freedom.
+The bounds are design proposals, not proved properties of all existing FF/DD
+algorithms. Floating-point exception behavior remains implementation-defined
+under D09.
 
 A prototype and review should cover exact and halfway normalization, opposite-sign
 cancellation, smallest components, overflow avoidance in private intermediates,
@@ -676,10 +1047,10 @@ cover binary32, binary64, extended80, binary128, IBM double-double, decimal type
 and targets with nonmatching `float`/`double` formats. Numerical tests complement
 proofs of the stated bounds; they cannot establish those bounds by themselves.
 
-Once those contracts are settled, expand the function families, produce exact
-paragraph edits against the then-current C draft, and update the conformance,
-identifier, and portability annex summaries. The preferred path remains a pair
-of optional arithmetic types with a specified minimum numerical contract.
+Editorial integration should apply the insertions in 2.3 and the identifier and
+documentation summary in Y.14 to the then-current C working draft, with final
+paragraph numbers and annex lettering. Section 5 remains the discussion record
+for replacing the proposed choices, rather than weakening them implicitly.
 
 ## References
 
