@@ -16,22 +16,18 @@
 This paper develops optional language support for binary32-based float-float
 and binary64-based double-double arithmetic, named `_FloatFloat` and
 `_DoubleDouble`. It accompanies the
-[motivation paper](N_float_float_motivation.md). That paper leaves the form of
-support open; this paper selects language arithmetic types as the preferred
-integration path.
+[motivation paper](N_float_float_motivation.md) by proposing arithmetic types
+as the preferred integration path.
 
 The proposed packaging follows the integration approach of
 [N2601, *IEC 60559 interchange and extended types*](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n2601.pdf):
 an optional normative annex, coordinated language edits, and library support.
-The numerical contract is specified here independently. A two-component type
-does not become an IEC 60559 extended format merely by being a real floating
-type in C.
 
-Section 3 specifies a concrete candidate contract, including library synopses,
-boundary cases, and implementation documentation requirements. Section 5 records
-the decisions and alternatives that remain open to discussion. Requirements in
-the candidate wording apply to the proposed design; they do not assert that its
-numerical bounds have already been proved for an implementation.
+Like C complex types, two-component types combine two floating-point components
+in a single arithmetic value. Their high and low components jointly represent
+one real number and are subject to normalization requirements. The design draws
+on the complex-type precedent for construction, component access, and language
+integration where their differing numerical semantics permit.
 
 The primary purpose of these types is to provide additional accuracy while
 retaining high performance. When performance is not a constraint,
@@ -44,33 +40,27 @@ efficiently. Performance and sufficient implementation freedom to achieve it
 are therefore the main focus of the proposed design decisions.
 
 
-## 1. Preferred direction
+## 1. Key design decisions with preferred direction
 
-The preferred design is:
+The preferred design for key integration points:
 
 1. Two optional, distinct real floating types, available independently, with
    ordinary C operators, initialization, assignment, casts, and generic selection.
 2. Fixed binary32/binary64 component formats, independently of what the C names
    `float`, `double`, and `long double` denote on a particular implementation.
 3. Canonical high/low values, with semantic component access but no prescribed
-   structure layout, byte order, calling convention, or wire encoding.
+   structure layout or byte order.
 4. Round-to-nearest, ties-to-even component normalization; bounded-error basic
    arithmetic rather than a requirement for correctly rounded composite results.
 5. FF/DD operations follow their specified rounding policy regardless of
-   the caller’s selected rounding mode. Floating-point exception behavior is
+   the caller’s selected rounding mode.
+6. Floating-point exception behavior is
    implementation-defined, including the visibility of exceptions from
    intermediate component calculations.
-6. Value-set containment for mixed real floating expressions; a diagnostic when
+7. Value-set containment for mixed real floating expressions; a diagnostic when
    neither operand type can represent every finite value of the other.
-7. Direct literals, conversion from and to text, classification, component
-   construction/extraction, and a small required mathematical function set.
-   Distinguish adjacency in the full value set (`nextafter`) from stepping at
-   nominal precision (the proposed `nextcanonical` extension).
-8. Complex arithmetic and a complete transcendental library are deferred.
-
-The numerical choices below favor existing error-free-transformation techniques
-and a portable minimum contract. They do not mandate a particular algorithm,
-FMA instruction, native component type, or hardware implementation.
+8. Complete transcendental library is required.
+9. Complex arithmetic is deferred.
 
 ## 2. Integration plan
 
@@ -83,7 +73,7 @@ working draft used for submission. `Y` denotes a new annex, separate from the
 existing annex for IEC 60559 interchange and extended types.
 
 The following is an integration checklist. In particular, this proposal adds
-no default argument promotion for the new types.
+no  default argument promotion for the new types.
 [N2844](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n2844.pdf)
 removed an unintended promotion requirement from N2601.
 
