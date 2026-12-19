@@ -48,9 +48,9 @@ The preferred design for key integration points:
    ordinary C operators, initialization, assignment, casts, and generic selection.
 2. Fixed binary32/binary64 component formats, independently of what the C names
    `float`, `double`, and `long double` denote on a particular implementation.
-3. Canonical high/low values, with semantic component access but no prescribed
-   structure layout or byte order.
-4. Round-to-nearest, ties-to-even component normalization; bounded-error basic
+3. Layout for high/low values, with semantic component access similar to `_Complex`
+   types.
+4. Round-to-nearest, ties-to-even component normalization; implementation defined accuracy for basic
    arithmetic rather than a requirement for correctly rounded composite results.
 5. FF/DD operations follow their specified rounding policy regardless of
    the caller’s selected rounding mode.
@@ -62,9 +62,374 @@ The preferred design for key integration points:
 8. Complete transcendental library is required.
 9. Complex arithmetic is deferred.
 
-## 2. Integration plan
+### 1.1 Optional arithmetic types and independent availability
 
-### 2.1 Editorial basis
+There are, probably, 2 major options:
+
+- make new types, which encapsulate high and low part of the value;
+- make new functions, which accept high and low parts of the two-component values
+as separate arguments.
+
+Providing dedicated types is easier to use and simpler functions API by having
+smaller arguments number.
+
+Providing functions, where user deals with components provides more freedom on
+storage of this components, which may provide some benefit on vectorization
+of the operations on dedicated HW.
+
+And the secondary option here:
+
+- make it mandatory;
+- make it optional.
+
+Here we follow extended floating format path - let it be optional format.
+Not all options show performance benefit on all platform, so optional looks
+the right choice.
+
+### 1.2 Fixed component formats
+
+With regards to defining the component format there are 3 major options here:
+
+- define them as `float` and `double`;
+- define them as `_Float32` and `_Float64`;
+- define them as binary32 and binary64.
+
+Using `float` and `double` leans towards most performing solution, assuming
+those are defined as the most efficient implementation of floating-point formats
+on the platorm, but it undermines the portability of the solution.
+
+`_Float32` and `_Float64` represent exactly the format, which makes it portable,
+but it opens dependency of one optional on another optional feature,
+which might not be ideal.
+
+Binary32 and binary64 components give the names stable numerical meanings,
+but it raises questions about APIs for accessing individual components.
+
+That choice additionally affects the keyword-based representation:
+if we keep one of original types, we could have used complex-like keyword, e.g.:
+
+> `_Float32 _TwoComponent x`;
+
+that notion does not read as good. Or another option by duplicating the existing
+keyword:
+
+> `_Float32 _Float32 x`;
+
+it is a bit simpler in code, but still not necessarily simplest thing to read.
+
+With that we've kept a dedicated keyword.
+
+### 1.3 Layout prescription
+
+There are 2 major approaches:
+
+- define it as if array of two values;
+- leave layout freedom to implementation.
+
+The preffered approach is to be aligned with how `_Complex` is defined -
+to behave as an array of two values. But it is being complicated, but not defining
+a base type as an existing type.
+
+### 1.4 Normalization and implementation defined accuracy for arithmetic
+
+The normalization rule determines how the represented value `x = h + l` is
+split into high and low components. Rounding `h` to the nearest component value
+allows the residual `l` to have either sign: it can increase or decrease the
+represented magnitude relative to `h`. Rounding `h` toward zero instead makes
+a nonzero residual have the sign of `x`, and therefore the sign of a nonzero
+`h`. These choices affect the normalization algorithms and assumptions that
+component-consuming code can make.
+
+There are several options for choosing the high component:
+
+- **Round-to-nearest, ties-to-even.** Choose the nearest component value and,
+  at a halfway case, the one with an even least significant significand digit.
+  This supports a fixed decomposition and algorithms built on ordinary
+  ties-to-even component arithmetic.
+- **Round toward zero.** Choose the component value obtained by truncating
+  toward zero at every inexact result. The one-sided residual can be useful,
+  but its magnitude can approach a full component spacing rather than the
+  half-spacing of nearest rounding. Algorithms and error analysis must account
+  for that different invariant.
+- **Round-to-nearest, ties toward zero.** Choose the nearest value except
+  that a halfway case selects the neighbor of smaller magnitude. This is the
+  augmented-arithmetic rule discussed below, not rounding every inexact result
+  toward zero.
+- **Use the current rounding direction.** This can follow the component
+  instructions' execution mode, but makes the decomposition depend on the
+  environment. Components produced in one mode may need normalization before
+  use by an algorithm expecting another invariant.
+- **Leave the choice implementation-defined.** This gives implementations
+  more freedom, but code inspecting or exchanging components cannot rely on
+  one portable normalization rule. A documented arithmetic accuracy alone
+  would not settle the component representation contract.
+
+IEC 60559's `augmentedAddition` has a C binding named `aug_add` in
+`<augarith.h>`. The public WG14 draft of TS 18661-4,
+[N3180, clauses 7 and 7.1](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3180.pdf),
+specifies nearest rounding with ties toward zero, independently of dynamic and
+constant rounding directions. This function represents normalization operation
+for FF/DD values.
+
+Requiring that tie rule can add work on targets without dedicated HW support
+of that function or this custom rounding mode, which no major platform does
+to the best of our knowledge. N3180's double-double example following clause
+7.3 explicitly recognizes faster
+DD-addition methods when augmented-addition hardware is unavailable.
+This is the *major* downside, because normalization operation happens a lot.
+
+Leaving desicion to runtime choice or implementation defined behavior has
+major impact as well, because it affects maximum and minimum normalized values
+representable by FF/DD type.
+
+Our proposed choice is **round-to-nearest, ties-to-even** for the
+canonical high component. It is expected to give the most efficient basis on
+most major CPU and GPU platforms by matching their ordinary component
+arithmetic.
+
+Normalization and operation accuracy are separate decisions. Ties-to-even
+normalization specifies how an already represented result is decomposed; it
+does not require the overall FF/DD operation to produce the nearest pair to
+the exact mathematical result. The preferred direction is implementation-defined,
+documented arithmetic accuracy, allowing algorithms chosen for the target's
+FMA, vector, and scalar capabilities without requiring correctly rounded
+composite arithmetic.
+
+### 1.5 Independence from the caller's rounding direction
+
+The current preferred contract makes pair-producing operations follow their
+specified policy without changing the caller's selected rounding direction.
+This gives callers one numerical interpretation, but may cost more on hardware
+whose component instructions depend on a shared rounding mode. Requiring
+round-to-nearest as an execution precondition remains an alternative under D07.
+Conversion out to another floating type follows the destination's conversion
+rules, as specified in Y.4.2.
+
+### 1.6 Implementation-defined exception behavior
+
+The implementation documents whether flags reflect component calculations,
+the overall operation, or another policy. It need not suppress intermediate
+exceptions or determine exact public inexact/underflow flags. This freedom
+avoids prescribing environment-management work for every arithmetic operation.
+It does not relax numerical result requirements when execution completes
+normally. Requirements for `errno` are separate from floating-point flags.
+
+### 1.7 Mixed arithmetic based on value sets
+
+Containment selects a common floating type only when it can preserve every
+finite value of both operand types. For example, `_DoubleDouble` contains
+binary64, but binary64 and `_FloatFloat` are incomparable: binary64 has more
+range, whereas float-float admits sparse values such as `1 + 2^-149`.
+A diagnostic makes the required conversion explicit. This conservative choice
+protects values but can make mixed expressions less convenient; choosing by
+nominal precision and range instead remains an alternative under D10.
+
+### 1.8 Complete transcendental library
+
+A supported hosted type needs a complete corresponding real transcendental
+function family. Requiring users to narrow to `double` for `sin`, `exp`, or
+`log` would discard the accuracy that motivated the type. Availability is
+required; uniform correct rounding is not. The implementation documents the
+accuracy and applicable domains of its transcendental functions and may use
+different algorithms on different targets. The stronger proposed bounds for
+basic arithmetic and square root are specified separately. Freestanding
+implementations retain the explicitly defined smaller library obligation.
+
+### 1.9 Deferral of complex arithmetic
+
+An FF/DD value is real even though its representation has two components.
+Corresponding complex types would combine two such real values and need their
+own arithmetic, conversion, library, and exceptional-value rules. They are
+deferred to keep this proposal focused. Existing C complex types still provide
+a useful precedent for construction and component access without prescribing
+the same arithmetic or representation for the new types.
+
+## 2. Numerical model
+
+This section describes the preferred finite-value model. The requirements in
+Y.2–Y.6 give its language and operation contracts. Infinities, NaNs, and the
+sign of zero need additional rules and are not completely described by the
+finite-value equations.
+
+### 2.1 Relation to the ordinary C floating-point model
+
+N3220, 5.2.5.3.3, describes a single-significand floating-point value using
+sign `s`, radix `b`, exponent `e`, precision `p`, and digits `f_k`:
+
+```text
+x = s * b^e * sum(k = 1 .. p, f_k * b^-k)
+
+s in {-1, +1},  0 <= f_k < b,  emin <= e <= emax
+```
+
+For a normalized binary value, `b = 2` and `f_1 = 1`. Thus the fractional
+significand lies in `[1/2, 1)`. For subnormal values the exponent is `emin`
+and leading digits can be zero. The exponent convention is the C convention;
+it is one greater than the exponent in the familiar `[1, 2)` significand form.
+The model describes numerical values, not their byte encodings.
+
+### 2.2 Two component expansions
+
+Each component follows that binary model independently. A finite two-component
+value is their exact, unevaluated sum:
+
+```text
+h = s_h * 2^e_h * sum(k = 1 .. p, h_k * 2^-k)
+l = s_l * 2^e_l * sum(k = 1 .. p, l_k * 2^-k)
+
+x = h + l
+```
+
+The signs and exponents of the two components need not agree; a low component
+can correct the high component in either direction. A zero component has all
+digits zero. A subnormal component uses the component format's fixed minimum
+exponent. The component parameters are:
+
+| Type | `p` | `emin` | `emax` | Least normal component `N` | Least positive component `eta` |
+| --- | ---: | ---: | ---: | --- | --- |
+| `_FloatFloat` | 24 | -125 | 128 | `2^-126` | `2^-149` |
+| `_DoubleDouble` | 53 | -1021 | 1024 | `2^-1022` | `2^-1074` |
+
+The preferred model admits every canonical finite pair whose exact sum has
+magnitude at most the component maximum `M = (1 - 2^-p) * 2^emax`.
+It makes no claim that `x` is a conventional floating value with a single
+`2p`-digit significand and the component exponent range.
+
+### 2.3 Canonical decomposition
+
+Write `RNc` for rounding to the component format using round-to-nearest,
+ties-to-even. Canonical components satisfy:
+
+```text
+h = RNc(x)
+l = x - h                 (exactly representable in the component format)
+x = h + l                 (exact mathematical sum)
+```
+
+This ties the high component to the represented value, including at halfway
+cases and binade boundaries. The low component is the exact residual of that
+represented value; it is not generally the exact residual of the mathematical
+operation that produced it. An approximate operation first selects a permitted
+represented result, which then has this canonical decomposition. The zero and
+exceptional-component conventions are specified in Y.2.2 and Y.2.3.
+
+### 2.4 Nominal precision, sparse values, and range
+
+The nominal precision `P = 2p` is 48 bits for float-float and 106 bits for
+double-double. Nonzero components can have widely separated exponents, so a
+pair may preserve a small correction far beyond a contiguous `P`-digit window.
+For example, `(1, 2^-1074)` is a canonical double-double pair. Near zero the
+low component cannot be smaller than `eta`, which reduces the extra accuracy
+available from a second component.
+
+The least positive represented value is `eta`. Under the preferred range cap,
+the greatest finite represented value is `M`. The nominal spacing above one
+is `2^(1-P)`, whereas the immediate represented neighbor above one is
+`1 + eta`. These are different properties, reflected separately by the
+characteristics in Y.3 and by the two adjacency functions in section 3.
+
+The nominal model grid `G` consists of zero and the values in the finite pair
+value set expressible as `m * 2^q`, where `m` and `q` are integers and
+`0 < |m| < 2^P`. It supplies nominal-precision stepping without removing
+sparse values from ordinary arithmetic. The smallest binade boundary at which
+its `P`-digit spacing is at least `eta` is `eta * 2^(P-1)`.
+
+### 2.5 Representation, conversion, and arithmetic accuracy
+
+Three contracts must be distinguished. The value model says exactly what
+`(h, l)` represents. Conversion from an exact source uses `Q` in Y.2.2:
+round the high component, round the remaining residual, then canonicalize the
+represented sum. Arithmetic may select any represented result within the
+specified operation error bound. It need not select `Q` of the exact result.
+
+For basic arithmetic, the draft proposes the bound below, where `z` is the
+exact operation result, `r` is the delivered value, and `u = 2^-p`:
+
+```text
+|r - z| <= 8 * u^2 * |z| + eta
+```
+
+Its coefficient and full-range applicability remain subjects for numerical
+and performance review under D06. This distinction permits implementation
+freedom without making normalization an unsupported promise of correct rounding.
+
+## 3. Helper functionality specific to two-component types
+
+These helpers expose the value's components and its two notions of spacing.
+Names follow the draft's existing `ff_`/`dd_` component interface and
+`ff`/`ddw` mathematical-function suffixes. They are proposed spellings, not
+existing C standard interfaces. The corresponding requirements appear in
+Y.8, Y.9.1, and Y.12.
+
+### 3.1 High and low getters
+
+Separate value-returning getters make component access convenient in ordinary
+expressions. The portable signatures use the fixed component types:
+
+```c
+_Float32 ff_hi_f32(_FloatFloat x);
+_Float32 ff_lo_f32(_FloatFloat x);
+_Float64 dd_hi_f64(_DoubleDouble x);
+_Float64 dd_lo_f64(_DoubleDouble x);
+```
+
+Convenience forms `ff_hi`/`ff_lo` return `float` when it is binary32;
+`dd_hi`/`dd_lo` return `double` when it is binary64. Each returns the
+corresponding canonical semantic component exactly. The two-output extraction
+functions remain useful when both components are required. Neither interface
+exposes writable subobjects or requires components to occupy adjacent storage.
+Like `creal` and `cimag`, getters are function interfaces; their spelling does
+not require an out-of-line call.
+
+### 3.2 Constructors and normalization
+
+The `ff_from_components_f32` and `dd_from_components_f64` constructors accept
+two component values, whether or not already ordered or canonical, and return
+`Q` of their exact sum. Convenience forms accept matching `float` or `double`
+components. Extraction followed by construction preserves finite values and
+signed zero. Infinity and NaN handling follows Y.8.
+
+Ordinary function interfaces are preferred. A macro-only constructor is not
+required merely because complex construction uses `CMPLX`. That macro also
+supports constant-expression construction; an ordinary function has no such
+portable guarantee. This draft provides literals for static constants and
+leaves a constant-component constructor macro as a separate discussion topic.
+Constructing from an already rounded scalar cannot recover discarded digits.
+
+### 3.3 Immediate adjacency with `nextafter`
+
+The suffixed `nextafter` functions step to the adjacent value in the full pair
+value set. Above one, the first step is `eta`, even though this is much smaller
+than nominal epsilon. This is the appropriate operation when a caller means
+the immediate representable neighbor. It is not a bound on arithmetic error:
+one adjacent step need not enclose the exact result of an approximate operation.
+
+### 3.4 Nominal-precision stepping with `nextcanonical`
+
+The proposed `nextcanonicalff` and `nextcanonicalddw` functions step instead
+on the nominal grid `G`. They select the nearest grid value strictly beyond
+the input in the supplied direction; an off-grid input is not rounded first.
+For example, stepping upward from `1 + 2^-1074` selects `1 + 2^-105` for
+double-double. Equality, signed-zero, infinity, and endpoint behavior is
+specified in Y.9.1. Generic `nextcanonical` dispatch is provided in Y.12.
+
+The name remains open to discussion: sparse pairs are already canonical under
+the normalization invariant. A separate definition of `G`, rather than merely
+normalizing the pair, gives this helper its distinct meaning. The helper does
+not change the accuracy or result set permitted for ordinary operators.
+
+### 3.5 Characteristics and text conversion
+
+Component precision, nominal precision, nominal-grid spacing, and the least
+positive represented value answer different questions. Dedicated `<float.h>`
+characteristics expose those distinctions. Direct text conversion similarly
+works from or to the represented sum, preserving sparse corrections without
+first narrowing to a standard floating type. These facilities complement the
+getters and constructors; they do not prescribe a portable object encoding.
+
+## 4. Integration plan
+
+### 4.1 Editorial basis
 
 Use [N3220](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3220.pdf) as the
 working C text for locating edits. Clause titles are controlling in this draft;
@@ -94,7 +459,7 @@ removed an unintended promotion requirement from N2601.
 | `<stdarg.h>`; formatted I/O | Preserve the argument types; no new `printf`/`scanf` conversion in the initial facility. |
 | Annexes for portability and library summaries | List new implementation-defined properties, identifiers, constraints, and cross-references. |
 
-### 2.2 Boundaries with other floating-point facilities
+### 4.2 Boundaries with other floating-point facilities
 
 Add a cross-reference from the floating-type classification to Annex Y. Do not
 add these names to the definition of IEC interchange or extended formats, or
@@ -107,10 +472,10 @@ sets. Existing standard and IEC floating types keep their existing contracts.
 In particular, optional bounded-error arithmetic must not be introduced through
 a blanket extension of IEC operator bindings.
 
-### 2.3 Proposed edits to the language clauses
+### 4.3 Proposed edits to the language clauses
 
 The following insertions accompany Annex Y. Clause and subclause numbers refer
-to N3220, the editorial basis identified in 2.1; paragraph placement and the
+to N3220, the editorial basis identified in 4.1; paragraph placement and the
 final annex letter are editorial.
 
 **4, Conformance; 6.10.10.4, Conditional feature macros.** Add Annex Y to the list of
@@ -169,10 +534,10 @@ Add the identifiers enumerated in Y.14 to Annex B (Library summary) and the
 implementation-defined properties to J.3 (Implementation-defined behavior).
 No change to formatted-I/O conversion syntax is proposed.
 
-## 3. Candidate Annex Y — Two-component floating types (normative)
+## 5. Candidate Annex Y — Two-component floating types (normative)
 
 The numbered paragraphs in this section are candidate requirements. Notes and
-design rationale are informative. Alternatives in section 5 do not qualify a
+design rationale are informative. Alternatives in section 7 do not qualify a
 requirement unless that requirement explicitly makes a choice implementation-
 defined. Names and numerical constants are proposed choices for review.
 
@@ -572,8 +937,12 @@ declared for each supported two-component type:
 ```c
 _FloatFloat ff_from_components_f32(_Float32 hi, _Float32 lo);
 void ff_to_components_f32(_FloatFloat x, _Float32 *hi, _Float32 *lo);
+_Float32 ff_hi_f32(_FloatFloat x);
+_Float32 ff_lo_f32(_FloatFloat x);
 _DoubleDouble dd_from_components_f64(_Float64 hi, _Float64 lo);
 void dd_to_components_f64(_DoubleDouble x, _Float64 *hi, _Float64 *lo);
+_Float64 dd_hi_f64(_DoubleDouble x);
+_Float64 dd_lo_f64(_DoubleDouble x);
 ```
 
 The following convenience functions shall additionally be declared when `float`
@@ -582,8 +951,12 @@ has binary32 format or `double` has binary64 format, respectively:
 ```c
 _FloatFloat ff_from_components(float hi, float lo);
 void ff_to_components(_FloatFloat x, float *hi, float *lo);
+float ff_hi(_FloatFloat x);
+float ff_lo(_FloatFloat x);
 _DoubleDouble dd_from_components(double hi, double lo);
 void dd_to_components(_DoubleDouble x, double *hi, double *lo);
+double dd_hi(_DoubleDouble x);
+double dd_lo(_DoubleDouble x);
 ```
 
 [2] The convenience functions have the same value semantics as the corresponding
@@ -612,6 +985,14 @@ shall preserve its value and the sign of zero. Invalid pointers or overlapping
 output objects have undefined behavior, as for other library functions requiring
 distinct writable objects.
 
+[6] Each `hi` getter returns the canonical semantic high component and each
+`lo` getter returns the canonical semantic low component, without rounding.
+For zero, infinity, and NaN the components in Y.2.3 apply. These are value
+results, not modifiable lvalues. They do not permit taking an address of a
+component subobject. Getters and constructors are ordinary function interfaces;
+this annex does not require calls to them to be arithmetic constant expressions.
+Their floating-point exception behavior is implementation-defined under Y.10.
+
 ### Y.9 Mathematical functions in `<math.h>`
 
 [1] The classification macros, `signbit`, and the ordered comparison macros
@@ -629,7 +1010,7 @@ sqrt  frexp  ldexp  scalbn  ilogb  nextafter  nextcanonical
 ceil  floor  trunc  round
 ```
 
-The complete additional mathematical function synopses are:
+The additional core mathematical function synopses are:
 
 ```c
 _FloatFloat fabsff(_FloatFloat x);
@@ -708,10 +1089,42 @@ finite calls shall not change `errno`. The `ilogb` zero, infinity, and NaN cases
 are domain errors under the same `MATH_ERRNO` condition. The prescribed return
 values apply independently of exception support.
 
-NOTE These are proposed result and error requirements for a limited family.
-`fma`, `nexttoward`, remainder functions, and transcendental functions are not
-added by this revision. The square-root coefficient, like the operator
-coefficients, remains subject to numerical validation under D06/D15.
+[8] A hosted implementation supporting a two-component type shall also provide
+the complete corresponding real trigonometric, hyperbolic, exponential,
+logarithmic, power and root, and error and gamma function families specified
+in `<math.h>` by this document. For each principal function with `double`
+parameters or result in those families, append `ff` or `ddw` to its name and
+replace each `double` parameter, result, or pointed-to output type with the
+supported two-component type. Other parameter and result types are unchanged.
+For example, the family includes:
+
+```c
+_FloatFloat sinff(_FloatFloat x);
+_FloatFloat expff(_FloatFloat x);
+_FloatFloat logff(_FloatFloat x);
+_FloatFloat powff(_FloatFloat x, _FloatFloat y);
+_DoubleDouble sinddw(_DoubleDouble x);
+_DoubleDouble expddw(_DoubleDouble x);
+_DoubleDouble logddw(_DoubleDouble x);
+_DoubleDouble powddw(_DoubleDouble x, _DoubleDouble y);
+```
+
+[9] These functions interpret each floating input as its exact represented
+sum and produce a result of the corresponding two-component type. The domain,
+special-value results, and `errno` conditions of the principal function apply,
+with the result type's range and this annex's rounding and exception rules.
+They shall not be implemented merely by narrowing the input and result through
+a standard floating type. Their accuracy is implementation-defined, except
+where this annex gives a stronger requirement, as for `sqrt`. The implementation
+shall document its accuracy guarantees and their dependence on input ranges;
+correct rounding is not required. This availability requirement does not apply
+to the freestanding subset in Y.1.
+
+NOTE `fma`, `nexttoward`, and remainder functions remain outside this revision's
+required additions. Complete transcendental support is required independently
+of whether those other mathematical interfaces are extended. The square-root
+coefficient, like the operator coefficients, remains subject to numerical
+validation under D06/D15.
 
 #### Y.9.1 Adjacency and the proposed `nextcanonical` extension
 
@@ -920,7 +1333,7 @@ Examples on the conventional binary32/binary64 mapping:
 | `fmax(1.0ff, 2.0)` | Diagnostic; the type value sets are incomparable |
 | `nextcanonical(1.0ddw, 2)` | `nextcanonicalddw` |
 | `nextafter(1.0ff, 2.0ff)` | `nextafterff` |
-| `sin(1.0ddw)` | Diagnostic in the initial facility |
+| `sin(1.0ddw)` | `sinddw` |
 
 ### Y.13 Complex arithmetic and external encodings
 
@@ -944,6 +1357,8 @@ properties for each supported type:
   implementation-defined floating types.
 - Applicable execution modes and interoperability requirements for separately
   translated code (Y.1), and supported trapping extensions (Y.10).
+- Accuracy guarantees and input-range qualifications for the required
+  transcendental functions (Y.9).
 
 [2] The identifiers added to standard headers consist of the characteristics
 formed from `FF_` and `DD_` with the suffixes in Y.3; the request macro in Y.7;
@@ -957,7 +1372,7 @@ or interoperability guarantees. Such guarantees do not change the minimum
 requirements of this annex or the constraints on strictly conforming uses of
 its types and identifiers.
 
-## 4. Illustrative use
+## 6. Illustrative use
 
 ```c
 #define __STDC_WANT_TWO_COMPONENT_FLOATING_EXT__ 1
@@ -987,7 +1402,7 @@ This illustrates integration, not an overflow-safe norm algorithm or a claim of
 correct rounding. Casting an already rounded `double` constant cannot restore
 digits discarded before the cast.
 
-## 5. Open decisions and preferred resolutions
+## 7. Open decisions and preferred resolutions
 
 The draft commits to one provisional route so implementers can review a concrete
 contract. The following are discussion topics, including choices already
@@ -1008,9 +1423,9 @@ implementations unless the wording explicitly says so.
 | D10 | Mixed arithmetic | Value-set containment, two-component preference on equal sets, diagnostic for incomparable sets. | Total nominal-precision rank; always convert toward pair types; promote to a third type. Review usability of DD/binary128 and DD/extended80 combinations. |
 | D11 | Conversions | Two-stage RN-even conversion into pairs; one conversion of the exact sum on exit. | Nearest canonical-pair rounding; dynamic rounding for all conversions; bounded-error conversion. Verify canonicalization and range; exception behavior follows D09. |
 | D12 | Syntax and names | `_FloatFloat`, `_DoubleDouble`; `ff`/`FF`, `ddw`/`DDW`; complete specifiers and no default promotions. | Other suffixes or constructor-only constants. `dd`/`DD` are already decimal suffixes. Review function suffixes for library namespace conflicts. |
-| D13 | Representation and ABI | Abstract scalar objects with semantic component APIs, no fixed layout. | Mandatory two-scalar layout; standard encoding; compatibility alias for IBM `long double`/`__ibm128`. Compare normalization, range, NaNs, and ABI behavior first. |
+| D13 | Representation and ABI | Abstract scalar objects with value-returning component getters, constructors, and two-output extraction; no fixed layout or writable component lvalues. | Mandatory two-scalar layout; standard encoding; compatibility alias for IBM `long double`/`__ibm128`; constant-component constructor macro. Compare normalization, range, NaNs, and ABI behavior first. |
 | D14 | Characteristics | Dedicated component/nominal macros, nominal-grid lower boundary, and conservative exact decimal digit bounds of 200/1400. | Reuse ordinary limits families with amended definitions; tighter sufficient digit bounds; additional accuracy-region queries. Do not confuse nominal precision with sparse-pair spacing. |
-| D15 | Mathematical library | Complete synopses and result/error rules for the limited family in Y.9, including rounded `frexp` decomposition when sparse residuals cannot survive scaling. | Complete `<math.h>` family; separate optional library profile; only basic arithmetic. Validate square-root cost/bounds and the chosen decomposition contract. Fused operations remain deferred. |
+| D15 | Mathematical library | Core synopses and result/error rules plus complete hosted real transcendental families in Y.9; transcendental accuracy is documented and implementation-defined unless a stronger bound is specified. | Require the remaining `<math.h>` interfaces; use a smaller library profile; strengthen per-function accuracy. Validate square-root cost/bounds and the chosen decomposition contract. Fused operations remain deferred. |
 | D16 | Text and I/O | Direct narrow/wide input, RN-even formatting of exact sums, exact hex output, decimal round trips, explicit range errors and buffer rules; no new variadic I/O syntax. | New length modifier; pair-based text; only hexadecimal input/output; different range-error criteria. Review output cost separately from arithmetic cost. |
 | D17 | Evaluation | Per-operator contracts, no unadvertised FTZ, folding within the same bounds. | Excess evaluation formats; stronger bitwise reproducibility; separate fast arithmetic profile. Test optimizer and constant-evaluator behavior. |
 | D18 | Generic dispatch | Use the same common-type rule; diagnose absent functions and invalid mixtures. | Implicit narrowing; library-only named calls; broader generic rules. Check interactions with all existing `<tgmath.h>` macros. |
@@ -1018,7 +1433,7 @@ implementations unless the wording explicitly says so.
 | D20 | Object and implementation modes | Ordinary scalar qualification/atomic rules; conformance macros reflect active mode. | Fixed lock-free representation; different guarantees under optimization flags. Document alignment, padding, atomics, ABI, and mode interoperability. |
 | D21 | Two uses of adjacency | Full-value-set `nextafter`; the proposed `nextcanonical` extension selects a strict neighbor on the explicit `2p`-digit subset `G`, with off-grid, zero, infinity, endpoint, and generic rules in Y.9.1/Y.12. | Different model grid; round onto the grid before stepping; another name; defer the extension. Review usability and implementation cost. Canonical pairs already include sparse values. |
 
-## 6. Work required before adoption wording
+## 8. Work required before adoption wording
 
 This revision supplies a concrete candidate contract so subsequent changes can
 replace explicit requirements rather than fill placeholders. Adoption still
@@ -1037,9 +1452,9 @@ cover binary32, binary64, extended80, binary128, IBM double-double, decimal type
 and targets with nonmatching `float`/`double` formats. Numerical tests complement
 proofs of the stated bounds; they cannot establish those bounds by themselves.
 
-Editorial integration should apply the insertions in 2.3 and the identifier and
+Editorial integration should apply the insertions in 4.3 and the identifier and
 documentation summary in Y.14 to the then-current C working draft, with final
-paragraph numbers and annex lettering. Section 5 remains the discussion record
+paragraph numbers and annex lettering. Section 7 remains the discussion record
 for replacing the proposed choices, rather than weakening them implicitly.
 
 ## References
