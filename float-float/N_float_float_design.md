@@ -32,13 +32,15 @@ integration where their differing numerical semantics permit.
 The primary purpose of these types is to provide additional accuracy while
 retaining high performance. When performance is not a constraint,
 a higher-precision IEC 60559 format is the natural choice.
-However, the availability and efficiency of hardware support vary.
-
+However, the hardware availability and efficiency of support vary.
 Two-component types address this gap by building higher accuracy arithmetic
 from the floating-point format that the target hardware may execute more
-efficiently. Performance and sufficient implementation freedom to achieve it
-are therefore the main focus of the proposed design decisions.
-
+efficiently. As dedicated library facility these types are around for decades,
+but there are different implementation specifics make them incompatible,
+which limits usability. Therefore the main purpose of standartization
+is to provide common vocabulary and design priciples, but leaving sufficient
+implementation freedom to achieve the main advantage over existing
+types - performance on available hardware.
 
 ## 1. Key design decisions with preferred direction
 
@@ -66,8 +68,8 @@ The preferred design for key integration points:
 
 There are, probably, 2 major options:
 
-- make new types, which encapsulate high and low part of the value;
-- make new functions, which accept high and low parts of the two-component values
+- make **new types**, which encapsulate high and low part of the value **(recommended)**;
+- make **new functions**, which accept high and low parts of the two-component values
 as separate arguments.
 
 Providing dedicated types is easier to use and simpler functions API by having
@@ -80,7 +82,7 @@ of the operations on dedicated HW.
 And the secondary option here:
 
 - make it mandatory;
-- make it optional.
+- make it optional **(recommended)**.
 
 Here we follow extended floating format path - let it be optional format.
 Not all options show performance benefit on all platform, so optional looks
@@ -91,7 +93,7 @@ the right choice.
 With regards to defining the component format there are 3 major options here:
 
 - define them as `float` and `double`;
-- define them as `_Float32` and `_Float64`;
+- define them as `_Float32` and `_Float64` **(recommended)**;
 - define them as binary32 and binary64.
 
 Using `float` and `double` leans towards most performing solution, assuming
@@ -105,21 +107,36 @@ which might not be ideal.
 Binary32 and binary64 components give the names stable numerical meanings,
 but it raises questions about APIs for accessing individual components.
 
+### 1.3 Fixed component formats
+
 That choice additionally affects the keyword-based representation:
 if we keep one of original types, we could have used complex-like keyword, e.g.:
 
 > `_Float32 _TwoComponent x`;
 
-that notion does not read as good. Or another option by duplicating the existing
-keyword:
+that notion does not read as good, but is easier to extend in the future.
+Or another option by duplicating the existing keyword:
 
 > `_Float32 _Float32 x`;
 
-it is a bit simpler in code, but still not necessarily simplest thing to read.
+it is a bit simpler in code, but still not necessarily simplest thing to read
+as compared to dedicated keywords.
 
-With that we've kept a dedicated keyword.
+With that there 3 possible groups of naming:
 
-### 1.3 Layout prescription
+- shared keyword like:
+    -  `_TwoComponent`;
+- dedicated keywords per represented type:
+    -  `_FloatFloat` and `_DoubleDouble` **(recommended)**;
+    -  `_DoubleFloat` and `_DoubleDouble`;
+    -  `_DoubleFloat32` and `_DoubleFloat64`.
+- duplicated existing keyword:
+    -  `_Float32 _Float32` and `_Float64 _Float64`.
+
+Dedicated keywords are most natural to read in code, which is why we've kept it
+in the proposal.
+
+### 1.4 Layout prescription
 
 There are 2 major approaches:
 
@@ -130,7 +147,7 @@ The preffered approach is to be aligned with how `_Complex` is defined -
 to behave as an array of two values. But it is being complicated, but not defining
 a base type as an existing type.
 
-### 1.4 Normalization and implementation defined accuracy for arithmetic
+### 1.5 Normalization and implementation defined accuracy for arithmetic
 
 The normalization rule determines how the represented value `x = h + l` is
 split into high and low components. Rounding `h` to the nearest component value
@@ -139,13 +156,13 @@ represented magnitude relative to `h`. Rounding `h` toward zero instead makes
 a nonzero residual have the sign of `x`, and therefore the sign of a nonzero
 `h`. These choices affect the normalization algorithms and assumptions that
 component-consuming code can make.
-
+     
 There are several options for choosing the high component:
 
 - **Round-to-nearest, ties-to-even.** Choose the nearest component value and,
   at a halfway case, the one with an even least significant significand digit.
   This supports a fixed decomposition and algorithms built on ordinary
-  ties-to-even component arithmetic.
+  ties-to-even component arithmetic. **(recommended)**
 - **Round toward zero.** Choose the component value obtained by truncating
   toward zero at every inexact result. The one-sided residual can be useful,
   but its magnitude can approach a full component spacing rather than the
@@ -195,47 +212,203 @@ documented arithmetic accuracy, allowing algorithms chosen for the target's
 FMA, vector, and scalar capabilities without requiring correctly rounded
 composite arithmetic.
 
-### 1.5 Independence from the caller's rounding direction
+### 1.6 Accuracy and normalization requirements for basic operations
 
-The current preferred contract makes pair-producing operations follow their
-specified policy without changing the caller's selected rounding direction.
-This gives callers one numerical interpretation, but may cost more on hardware
-whose component instructions depend on a shared rounding mode. Requiring
-round-to-nearest as an execution precondition remains an alternative under D07.
-Conversion out to another floating type follows the destination's conversion
-rules, as specified in Y.4.2.
+For basic operations such as addition, subtraction, multiplication, and division,
+there are four options for the delivered result:
 
-### 1.6 Implementation-defined exception behavior
+- **Require a normalized, correctly rounded result.** This gives the strongest
+  result guarantee, but requires finding the correctly rounded value in the
+  composite value set as well as producing normalized components. The additional
+  work can consume the performance advantage that motivates FF/DD arithmetic,
+  making this an unsuitable minimum requirement for the proposed types.
+- **Require a normalized result within a specified accuracy bound.** A common
+  error bound would provide a portable numerical guarantee while allowing more
+  freedom than correct rounding. However, in a similar case of complex numbers
+  accuracy bounds are not explicitely stated, thus FF/DD is not the right
+  place to introducing of such requirements.
+- **Require a normalized result with implementation-defined accuracy.**
+  The normalization rule gives components a common meaning
+  and makes results suitable as inputs to subsequent operations. The
+  implementation documents arithmetic accuracy and can select algorithms suited
+  to its hardware and performance goals. This follows the implementation-defined
+  accuracy approach of N3220, 5.2.5.3.3, without requiring correctly rounded
+  composite operations or one universal error coefficient. **(recommended)**
+- **Require implementation-defined accuracy without normalization.** This
+  gives more freedom, but leaves too little common structure for a reusable
+  arithmetic type. Subsequent operations would need to accept arbitrary
+  component overlap or normalize their inputs themselves, weakening the
+  performance and interoperability benefits of a shared type.
 
-The implementation documents whether flags reflect component calculations,
-the overall operation, or another policy. It need not suppress intermediate
-exceptions or determine exact public inexact/underflow flags. This freedom
-avoids prescribing environment-management work for every arithmetic operation.
-It does not relax numerical result requirements when execution completes
-normally. Requirements for `errno` are separate from floating-point flags.
+Normalization matters throughout a computation. Without control of component
+overlap, the high and low significands can increasingly carry the same bits,
+leaving less of the low component available for additional significant bits.
+That can reduce effective accuracy and invalidate algorithms whose analysis
+assumes normalized inputs.
 
-### 1.7 Mixed arithmetic based on value sets
+The corresponding question for operands has two options:
 
-Containment selects a common floating type only when it can preserve every
-finite value of both operand types. For example, `_DoubleDouble` contains
-binary64, but binary64 and `_FloatFloat` are incomparable: binary64 has more
-range, whereas float-float admits sparse values such as `1 + 2^-149`.
-A diagnostic makes the required conversion explicit. This conservative choice
-protects values but can make mixed expressions less convenient; choosing by
-nominal precision and range instead remains an alternative under D10.
+- **Allow the implementation to assume normalized arguments.**
+  A chain of operations can consume the normalized results of earlier
+  operations directly. The implementation need not check or renormalize every
+  argument before performing useful arithmetic. **(recommended)**
+- **Require operations to imply arguments in any component form.** This
+  accommodates arbitrary user-created pairs, but can require checks or
+  renormalization on entry to each operation. That repeated work can add
+  substantial cost even when the arguments are already normalized.
 
-### 1.8 Complete transcendental library
+Given, no specific accuracy requirements, that assumption may have no specific
+standard-related implications, though worth being kept as a note for
+implementors.
+
+### 1.7 Exception and `errno` behavior
+
+It is better to follow complex-library convention for `errno` described in
+7.3.2 paragraph 1: an implementation may set `errno` but is not required to
+do so.
+
+There are two options for reporting exceptional conditions:
+
+- **Require exceptions appropriate for the result, while permitting spurious
+  exceptions.** This follows the approach used for complex multiplication and
+  division in N3220, G.5.2 paragraph 5: exceptions appropriate to calculating
+  the result components are required, but intermediate calculations may raise
+  additional exceptions. This avoids requiring suppression of every
+  intermediate exception, while retaining portable reporting obligations.
+  Meeting those obligations may still require checks beyond the component
+  arithmetic.
+- **Keep floating-point exception implementation-defined.**
+  The implementation documents which exceptions may be raised,
+  and whether intermediate exceptions are observable.
+  It need not reproduce the exception flags of an exact overall
+  operation or perform additional checks solely to meet a common error-reporting
+  policy. **(recommended)**
+
+The second option gives implementations freedom to use the target's efficient
+component operations without imposing additional exception-management
+work on the arithmetic pipeline.
+
+### 1.8 Mixed arithmetic based on value sets
+
+The integration of interchange and extended floating types provides the main
+precedent. Both families
+participate in the usual arithmetic conversions through the rules introduced
+in [N2601, X.4.2](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n2601.pdf)
+and integrated in
+[N3220, H.4.1 and H.4.3](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3220.pdf).
+
+That integration chooses a common real type by comparing value sets, rather
+than simply inserting every new type into the `float`, `double`, `long double`
+sequence. In outline:
+
+- If one operand is integer and the other floating, convert the integer to
+  the floating operand's corresponding real type.
+- If the corresponding real types are the same, no conversion is needed.
+- For different floating types with unequal nested value sets, convert toward
+  the type containing the other type's values.
+- For equal value sets, use explicit preferences: interchange types take
+  precedence, followed by the specified standard and extended-type choices.
+- For incomparable floating value sets, H.4.3 specifies undefined behavior.
+  Restrictions on mixing decimal with other floating domains also apply.
+
+The preferred FF/DD design follows the same value-set approach. When mixed
+with `_FloatFloat`, a standard or interchange binary32 operand converts to that
+pair type. When mixed with `_DoubleDouble`, a binary64 operand converts to that
+pair type. `_FloatFloat` converts to `_DoubleDouble` when those pair types
+are combined.
+
+Sparse pairs make incomparability relevant even when one type has more nominal
+precision. Binary64 cannot preserve the float-float value `1 + 2^-149`, whereas
+float-float cannot preserve binary64's full range. Similarly, binary128 cannot
+preserve the double-double value `1 + 2^-1074`, despite its greater nominal
+precision and exponent range. Consequently the UB is a very common case and
+not a rare unfortuante combination.
+
+For incomparable floating value sets, there are two options:
+
+- **Specify undefined behavior, following Annex H.4.3.** This preserves the
+  existing precedent. Successful compilation
+  provides no assurance of reliable program behavior, and no diagnostic is
+  required. The argument for this option is consistency with Annex H, not a
+  guarantee of implementation flexibility with predictable results.
+- **Make the combination a constraint violation requiring a diagnostic.**
+  Incomparability is a property of the operand types that
+  the implementation can determine during translation. Diagnosing it requires
+  no runtime checks and directs the programmer to choose an explicit conversion.
+  A diagnostic does not require rejection: an implementation can still accept
+  the expression as an extension after diagnosing it. **(recommended)**
+
+The second option follows the editorial guidance in
+[N2435, the September 2019 editor report, section 3.1](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n2435.pdf):
+erroneous constructs that can always be detected during translation should be
+constraint violations.
+
+### 1.9 Transcendental library
 
 A supported hosted type needs a complete corresponding real transcendental
 function family. Requiring users to narrow to `double` for `sin`, `exp`, or
-`log` would discard the accuracy that motivated the type. Availability is
-required; uniform correct rounding is not. The implementation documents the
-accuracy and applicable domains of its transcendental functions and may use
-different algorithms on different targets. The stronger proposed bounds for
-basic arithmetic and square root are specified separately. Freestanding
-implementations retain the explicitly defined smaller library obligation.
+`log` would discard the accuracy that motivated the type. However, extending
+the mathematical library involves several categories of functions with
+different contracts. A single implementation-defined accuracy rule should not
+replace exact selection, classification, normalization, or adjacency semantics.
 
-### 1.9 Deferral of complex arithmetic
+| Category | Examples | Preferred treatment |
+| --- | --- | --- |
+| Exact value operations and queries | `fabs`, `copysign`, `fmin`, `fmax`, classification, component getters | Return the specified exact value, selected operand, component, or classification. Specify NaN and signed-zero cases separately. |
+| Approximate mathematical functions | `sin`, `cos`, `exp`, `log`, `pow`, error and gamma functions | Require availability and normalized results, with documented implementation-defined accuracy and input-range qualifications. Do not require uniform correct rounding. |
+| Construction and canonicalization | Component constructors; possible explicit normalization and canonicality-query helpers | Accept arbitrary component pairs where explicitly specified, establish or test the normalization invariant, and preserve the exact sum whenever representable. |
+| Integral rounding and conversions | `ceil`, `floor`, `trunc`, `round`, scalar and text conversions | Specify the mathematical rounding or conversion rule and any destination-format rounding separately; do not treat these as arbitrary approximations. |
+| Scaling and decomposition | `ldexp`, `scalbn`, `frexp`, `ilogb` | Refer to the exact represented sum. Specify when scaling is exact and what happens when a sparse residual cannot survive the change of scale. |
+| Adjacency and precision-dependent operations | `nextafter`, proposed `nextcanonical`; potential fused operations | Define the relevant value set, nominal grid, or intermediate-rounding contract explicitly. Nominal precision alone is insufficient. |
+
+For exact operations, implementation freedom concerns the algorithm, not the
+answer. For example, selecting the smaller operand should not introduce a new
+arithmetic approximation. Classification and exponent queries must account for
+the represented sum where needed, rather than blindly inspect the high
+component. Special values and error reporting still need their own rules.
+
+For approximate functions, the implementation may select algorithms suited to
+the target's scalar, SIMD, and FMA capabilities. As for the basic operations
+discussed in 1.6, normalized input assumptions and normalized output requirements
+allow results to feed the next operation without repeated input normalization.
+`sqrt` and any future fused arithmetic deserve explicit accuracy review rather
+than automatically inheriting the scalar IEC requirement for correct rounding.
+The candidate square-root bound in Y.9 remains a separate proposed choice.
+
+Canonicalization has a different role: it establishes a representation invariant,
+not an approximation to a transcendental function. Component constructors are
+the current interface for accepting unnormalized user-created pairs. Dedicated
+normalization and canonicality-query functions are additional helpers to
+consider, not declarations already required by this draft. Their argument
+contract must permit the noncanonical pairs they are intended to handle, unlike
+ordinary arithmetic's normalized-input assumption. They should not force every
+ordinary function to validate and normalize its arguments.
+
+Scaling and decomposition also need care. Multiplication by a power of two
+can preserve a pair exactly when both scaled components remain representable
+and the resulting value is within the supported range, but can lose a sparse
+low component near underflow. Consequently a familiar
+single-significand identity, such as exact reconstruction after `frexp`, cannot
+be adopted without qualification. Integral rounding similarly needs a defined
+mathematical integer result and a separate rule if that integer cannot be
+represented by the destination type.
+
+The two adjacency functions illustrate why some functions require a new
+contract: `nextafter` steps through the full pair value set, whereas
+`nextcanonical` steps on the nominal grid. Neither is defined by a tolerance
+chosen for ordinary arithmetic. A future `fma` extension would likewise need
+to define what is fused and which rounding or accuracy guarantee applies.
+
+Type-generic dispatch in `<tgmath.h>` is an interface mechanism across these
+categories, not a further accuracy category. It should select the corresponding
+two-component function without silently narrowing to a standard floating type;
+the selected function retains its category's result contract. Exceptions and
+`errno` follow the policy in 1.7, independently of numerical exactness.
+Freestanding implementations retain the explicitly defined smaller library
+obligation. The category examples identify contracts to discuss; they do not
+by themselves add every mentioned helper to the required library.
+
+### 1.10 Deferral of complex arithmetic
 
 An FF/DD value is real even though its representation has two components.
 Corresponding complex types would combine two such real values and need their
@@ -1420,7 +1593,7 @@ implementations unless the wording explicitly says so.
 | D07 | Rounding direction | RN-even normalization; fixed policy for pair-producing operations, independent of caller mode. | Require caller `FE_TONEAREST`; honor all dynamic modes; separate arithmetic profiles. Assess cost of preserving environment on accelerators. |
 | D08 | Augmented arithmetic | Independent semantics; permit augmented helpers as an implementation technique if results satisfy this contract. | Require IEC augmented helpers or their ties-toward-zero rule. Demonstrate cost and compatibility at halfway cases. |
 | D09 | Floating-point exceptions | Implementation-defined behavior for flags, intermediate exceptions, signaling NaNs, and supported trapping modes; no prescribed exception behavior. | Stronger portable exception guarantees could be considered if justified by implementation experience and cost. |
-| D10 | Mixed arithmetic | Value-set containment, two-component preference on equal sets, diagnostic for incomparable sets. | Total nominal-precision rank; always convert toward pair types; promote to a third type. Review usability of DD/binary128 and DD/extended80 combinations. |
+| D10 | Mixed arithmetic | Value-set containment and two-component preference on equal sets; constraint violation requiring a diagnostic for incomparable sets, following the N2435 section 3.1 guidance. | For incomparable sets, follow Annex H.4.3's undefined behavior instead. These are the two handling options in 1.8. Review usability of DD/binary128 and DD/extended80 combinations. |
 | D11 | Conversions | Two-stage RN-even conversion into pairs; one conversion of the exact sum on exit. | Nearest canonical-pair rounding; dynamic rounding for all conversions; bounded-error conversion. Verify canonicalization and range; exception behavior follows D09. |
 | D12 | Syntax and names | `_FloatFloat`, `_DoubleDouble`; `ff`/`FF`, `ddw`/`DDW`; complete specifiers and no default promotions. | Other suffixes or constructor-only constants. `dd`/`DD` are already decimal suffixes. Review function suffixes for library namespace conflicts. |
 | D13 | Representation and ABI | Abstract scalar objects with value-returning component getters, constructors, and two-output extraction; no fixed layout or writable component lvalues. | Mandatory two-scalar layout; standard encoding; compatibility alias for IBM `long double`/`__ibm128`; constant-component constructor macro. Compare normalization, range, NaNs, and ABI behavior first. |
@@ -1464,6 +1637,9 @@ for replacing the proposed choices, rather than weakening them implicitly.
   of the FF/DD numerical requirements proposed here.
 - **N2844** — [Remove default argument promotions for `_FloatN` types, 8 October 2021](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n2844.pdf).
   Correction relevant when using N2601 as a model.
+- **N2435** — [ISO/IEC 9899 editor report, September 2019](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n2435.pdf),
+  section 3.1. Guidance favoring constraint violations for erroneous constructs
+  that can always be detected during translation.
 - **N3220** — [C working draft, including the integrated IEC floating-type annex](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3220.pdf).
   Editorial basis for the integration map; final paragraph references remain to
   be supplied.
